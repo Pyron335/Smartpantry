@@ -1,0 +1,8 @@
+# Defines the web routes and serializes the API response.
+fastapi==0.165.0
+# Sends async HTTPS requests to the Gemini API.
+httpx2==2.17.0
+# Decodes and validates the uploaded image in memory.
+pillow==13.0.0
+# Runs the FastAPI application as an ASGI server.
+uvicorn==0.55.0

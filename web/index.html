@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>SmartPantry</title>
+    <!-- FastAPI serves these assets at /static. Defer lets the script run after the markup is parsed. -->
+    <link rel="stylesheet" href="/static/styles.css">
+    <script src="/static/upload.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        SmartPrint
+      </div>
+    </header>
+
+    <main class="content">
+      <section class="card" aria-labelledby="page-title">
+        <h1 id="page-title">Subir un ticket</h1>
+        <form id="upload-form">
+          <!-- The native picker provides keyboard and touch access. The script also handles dropped files. -->
+          <label class="drop-zone" id="drop-zone">
+            <input id="photo" type="file" accept="image/jpeg,image/png,image/webp"
+                   aria-labelledby="picker-label" aria-describedby="format-hint">
+            <!-- The script swaps the placeholder icon for a preview of the selected file. -->
+            <span class="upload-icon" id="upload-icon" aria-hidden="true"></span>
+            <img id="preview" class="preview" alt="Vista previa del ticket" hidden>
+            <span class="picker-label" id="picker-label">Seleccionar foto</span>
+            <span class="format-hint" id="format-hint">JPG, PNG o WebP · Hasta 10 MB</span>
+          </label>
+
+          <!-- The script shows the file name and enables the button after local validation. -->
+          <p id="filename" class="filename" hidden></p>
+          <button type="submit" id="submit" disabled>Subir foto</button>
+          <!-- The live region announces upload progress, success, and errors to assistive technology. -->
+          <p id="status" class="status" role="status" aria-live="polite"></p>
+        </form>
+
+        <!-- Show the purchased items returned by the upload API. -->
+        <section id="extraction-result" class="extraction-result" aria-labelledby="result-title" hidden>
+          <h2 id="result-title">Artículos del ticket</h2>
+          <ul id="extracted-items"></ul>
+        </section>
+
+        <!-- The script clones this template for each purchased item line. -->
+        <template id="extraction-item-template">
+          <li>
+            <h3 data-field="name"></h3>
+            <dl>
+              <dt>Precio unitario</dt>
+              <dd data-field="unit_price"></dd>
+              <dt>Unidades</dt>
+              <dd data-field="quantity"></dd>
+              <dt>Tienda</dt>
+              <dd data-field="purchase_location"></dd>
+            </dl>
+          </li>
+        </template>
+      </section>
+    </main>
+  </body>
+</html>

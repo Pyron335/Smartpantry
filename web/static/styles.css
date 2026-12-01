@@ -1,0 +1,178 @@
+/* Set shared colors and typography for the upload page. */
+:root {
+  color-scheme: light;
+  font-family: system-ui, sans-serif;
+  color: #24223b;
+  background: #f4f4fa;
+  --accent: #5138b5;
+  --muted: #625e76;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+/* Preserve the hidden states set by JavaScript even when a class sets display. */
+[hidden] { display: none !important; }
+body { margin: 0; min-height: 100vh; }
+
+/* Lay out the page header and draw the receipt-shaped brand mark with CSS. */
+.topbar {
+  padding: 1.15rem clamp(1.25rem, 5vw, 3rem);
+  background: #fff;
+  border-bottom: 1px solid #e6e3ef;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  font-size: 1.15rem;
+  font-weight: 750;
+  letter-spacing: -.025em;
+}
+
+.brand-mark {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: .55rem;
+  background: var(--accent);
+}
+
+.brand-mark::after {
+  content: "";
+  width: .8rem;
+  height: 1rem;
+  background: linear-gradient(#ac9de8, #ac9de8) center 35% / 55% 1px no-repeat,
+              linear-gradient(#ac9de8, #ac9de8) center 57% / 55% 1px no-repeat, #fff;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 75% 85%, 50% 100%, 25% 85%, 0 100%);
+}
+
+/* Keep the card readable on wide screens and scale its spacing on narrow screens. */
+.content { padding: clamp(2.5rem, 9vw, 6rem) 1rem 2rem; }
+
+.card {
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: clamp(1.25rem, 5vw, 2.5rem);
+  background: #fff;
+  border: 1px solid #e6e3ef;
+  border-radius: 1.35rem;
+  box-shadow: 0 16px 42px #2418580c;
+}
+
+h1 {
+  font-size: clamp(1.7rem, 5vw, 2.25rem);
+  line-height: 1.15;
+  letter-spacing: -.04em;
+  margin: 0 0 1.5rem;
+}
+
+/* Highlight the picker during pointer hover, drag, and keyboard focus. */
+.drop-zone {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: .5rem;
+  padding: 1.5rem .85rem;
+  text-align: center;
+  border: 1.5px dashed #aaa0cc;
+  border-radius: .9rem;
+  background: #f9f7fe;
+}
+
+.drop-zone:hover, .drop-zone.dragging { border-color: var(--accent); background: #f1ecff; }
+.drop-zone:focus-within { outline: 3px solid var(--accent); outline-offset: 3px; }
+
+/* Stretch the transparent native input over the full visible picker. */
+.drop-zone input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.drop-zone input:disabled { cursor: wait; }
+
+/* Draw the placeholder icon displayed before the user selects a photo. */
+.upload-icon {
+  position: relative;
+  display: block;
+  width: 2.5rem;
+  height: 2.5rem;
+  margin-bottom: .15rem;
+  border-radius: .65rem;
+  background: #ece5ff;
+  color: var(--accent);
+}
+
+.upload-icon::before {
+  content: "";
+  position: absolute;
+  inset: 1.2rem .65rem .6rem;
+  border: 2px solid currentColor;
+  border-top: 0;
+  border-radius: 0 0 .2rem .2rem;
+}
+
+.upload-icon::after {
+  content: "+";
+  position: absolute;
+  inset: .15rem 0 auto;
+  font-size: 1.35rem;
+  font-weight: 600;
+  line-height: 1;
+}
+
+/* Let long file names wrap and fit the preview without cropping it. */
+.picker-label { color: var(--accent); font-weight: 700; }
+.format-hint, .filename { color: var(--muted); font-size: .9rem; }
+.filename { margin: .7rem 0 0; overflow-wrap: anywhere; }
+.preview { display: block; max-width: 100%; max-height: 15rem; object-fit: contain; border-radius: .4rem; }
+
+/* Style the submit button and show status colors selected by the script. */
+button {
+  width: 100%;
+  min-height: 2.9rem;
+  margin-top: 1rem;
+  padding: .6rem 1rem;
+  border: 0;
+  border-radius: .7rem;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+button:hover:enabled { background: #412b9d; }
+button:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+button:disabled { background: #ece9f4; color: var(--muted); cursor: default; }
+.status { margin: .85rem 0 0; color: var(--muted); font-size: .95rem; line-height: 1.4; }
+.status:empty { margin: 0; }
+.status[data-state="error"] { color: #a12142; }
+.status[data-state="success"] { color: #116149; }
+
+/* Keep item details readable on narrow screens and separate successive receipt lines. */
+.extraction-result {
+  margin-top: 1.25rem;
+  padding: 1rem;
+  border: 1px solid #e6e3ef;
+  border-radius: .75rem;
+  background: #f9f7fe;
+}
+
+.extraction-result h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
+.extraction-result ul { list-style: none; margin: 0; padding: 0; }
+.extraction-result li + li { border-top: 1px solid #e6e3ef; margin-top: .75rem; padding-top: .75rem; }
+.extraction-result h3 { font-size: 1rem; margin: 0 0 .45rem; overflow-wrap: anywhere; }
+.extraction-result dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: .45rem .9rem;
+  margin: 0;
+}
+.extraction-result dt { color: var(--muted); }
+.extraction-result dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }

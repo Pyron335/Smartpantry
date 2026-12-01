@@ -1,0 +1,6 @@
+# Local configuration that may contain credentials.
+.env
+# Python virtual environment and installed dependencies.
+.venv/
+# Bytecode generated when Python imports source files.
+__pycache__/
