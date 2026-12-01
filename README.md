@@ -2,6 +2,8 @@
 
 SmartPrint is a local web app for selecting, previewing, and uploading a photo of a receipt. The browser previews the photo locally. FastAPI validates it in memory and can extract receipt data through a configured AI provider. The server discards the photo when the request finishes.
 
+SmartPantry is the broader project. Its goal is to record purchases from receipts, track pantry stock, and generate shopping lists. The current SmartPrint prototype covers the receipt upload and extraction step.
+
 ## Project structure
 
 | Path | Purpose |
