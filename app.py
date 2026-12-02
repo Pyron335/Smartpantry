@@ -1,21 +1,26 @@
 """Serve the upload page and extract structured receipt data from photos."""
 
 import logging
-from asyncio import timeout
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import date
 from io import BytesIO
+from os import getenv
 from pathlib import Path
+from sqlite3 import Error as SQLiteError
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel
 
-from ai import configured_extractor
-from ai.contracts import ReceiptExtractionError, ReceiptExtractor, TicketV3
+from ai import configured_processor
+from ai.contracts import ReceiptExtractionError, ReceiptItem, Ticket
+from ai.processor import ReceiptProcessor
+from catalog import CATEGORIES, Category
+from database import DEFAULT_DATABASE_PATH, initialize_database, list_saved_products, save_receipt
 
 
 # Resolve frontend files relative to this module so their location is independent
@@ -27,26 +32,28 @@ WEB_DIR = Path(__file__).resolve().parent / "web"
 MAX_PHOTO_BYTES = 10_000_000
 MAX_PHOTO_PIXELS = 25_000_000
 PHOTO_FORMATS = {"image/jpeg": "JPEG", "image/png": "PNG", "image/webp": "WEBP"}
-EXTRACTION_TIMEOUT_SECONDS = 30
 logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
-    """Provide one shared extractor to the application for its lifetime.
+    """Prepare the database and open the receipt processor for this run.
 
     Parameters
     ----------
     application : FastAPI
-        Application whose state holds the configured extractor.
+        Application whose state holds the configured processor.
 
     Yields
     ------
     None
         Lets FastAPI serve requests until shutdown closes the adapter.
     """
-    async with configured_extractor() as extractor:
-        application.state.receipt_extractor = extractor
+    database_path = Path(getenv("SMARTPRINT_DATABASE_PATH") or DEFAULT_DATABASE_PATH).resolve()
+    async with configured_processor() as processor:
+        await run_in_threadpool(initialize_database, database_path)
+        application.state.database_path = database_path
+        application.state.receipt_processor = processor
         yield
 
 
@@ -68,15 +75,30 @@ class PhotoReceipt(BaseModel):
         Image width in pixels.
     height : int
         Image height in pixels.
-    extraction : TicketV3 | None
+    extraction : Ticket | None
         Purchased item lines returned when an AI provider is enabled.
+    receipt_id : int | None
+        Local database ID for a saved receipt.
+    classification_incomplete : bool | None
+        True when classification failed or returned incomplete or invalid entries.
     """
 
     media_type: str
     size_bytes: int
     width: int
     height: int
-    extraction: TicketV3 | None = None
+    extraction: Ticket | None = None
+    receipt_id: int | None = None
+    classification_incomplete: bool | None = None
+
+
+class SavedProduct(ReceiptItem):
+    """A stored line with its purchase details and resolved category names."""
+
+    category: str | None
+    subcategory: str | None
+    purchase_date: date | None
+    purchase_location: str | None
 
 
 @app.get("/", include_in_schema=False)
@@ -89,6 +111,24 @@ def index() -> FileResponse:
         The HTML file rendered by the browser.
     """
     return FileResponse(WEB_DIR / "index.html")
+
+
+@app.get("/api/categories")
+def categories() -> list[Category]:
+    """Return the catalog used to resolve category labels in the browser."""
+    return CATEGORIES
+
+
+@app.get("/api/products")
+def saved_products(request: Request, response: Response) -> list[SavedProduct]:
+    """Return purchase lines from SQLite, including uncategorized lines."""
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        rows = list_saved_products(request.app.state.database_path)
+    except SQLiteError as error:
+        logger.error("Saved product query failed (%s).", type(error).__name__)
+        raise HTTPException(500, "No se pudieron cargar los productos guardados.") from error
+    return [SavedProduct.model_validate(row) for row in rows]
 
 
 def read_dimensions(photo: bytearray, media_type: str) -> tuple[int, int]:
@@ -128,7 +168,7 @@ def read_dimensions(photo: bytearray, media_type: str) -> tuple[int, int]:
 
 @app.post("/api/photos", response_model_exclude_unset=True)
 async def upload_photo(request: Request) -> PhotoReceipt:
-    """Validate a photo and extract purchased item lines when AI is enabled.
+    """Validate a photo and save an extracted ticket when AI is enabled.
 
     Parameters
     ----------
@@ -146,8 +186,9 @@ async def upload_photo(request: Request) -> PhotoReceipt:
     ------
     HTTPException
         HTTP 413 for a body larger than 10 MB, HTTP 415 for a missing or
-        unsupported media type, HTTP 422 for an invalid image, HTTP 502 for an
-        extraction failure, or HTTP 504 when extraction times out.
+        unsupported media type, HTTP 422 for an invalid image, HTTP 500 for a
+        storage failure, HTTP 502 for an extraction failure, or HTTP 504 when
+        extraction times out.
     """
     media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if media_type not in PHOTO_FORMATS:
@@ -167,17 +208,27 @@ async def upload_photo(request: Request) -> PhotoReceipt:
     # Decode outside the async event loop so Pillow can run while other requests proceed.
     width, height = await run_in_threadpool(read_dimensions, photo, media_type)
     receipt = PhotoReceipt(media_type=media_type, size_bytes=len(photo), width=width, height=height)
-    extractor: ReceiptExtractor | None = request.app.state.receipt_extractor
-    if extractor is None:
+    processor: ReceiptProcessor | None = request.app.state.receipt_processor
+    if processor is None:
         return receipt
 
     try:
-        async with timeout(EXTRACTION_TIMEOUT_SECONDS):
-            receipt.extraction = await extractor.extract(bytes(photo), media_type)
+        processed = await processor.process(bytes(photo), media_type)
     except TimeoutError as error:
         raise HTTPException(504, "El análisis del ticket tardó demasiado. Inténtalo de nuevo.") from error
     except ReceiptExtractionError as error:
         logger.warning("Receipt extraction failed. %s", error)
         raise HTTPException(502, "No se pudo analizar el ticket. Inténtalo de nuevo.") from error
+
+    ticket = processed.ticket
+    receipt.extraction = ticket
+    if processed.classification_incomplete:
+        receipt.classification_incomplete = True
+    if ticket.items:
+        try:
+            receipt.receipt_id = await run_in_threadpool(save_receipt, request.app.state.database_path, ticket)
+        except SQLiteError as error:
+            logger.error("Receipt database write failed (%s).", type(error).__name__)
+            raise HTTPException(500, "No se pudo guardar el ticket.") from error
 
     return receipt

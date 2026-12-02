@@ -36,11 +36,15 @@
           <button type="submit" id="submit" disabled>Subir foto</button>
           <!-- The live region announces upload progress, success, and errors to assistive technology. -->
           <p id="status" class="status" role="status" aria-live="polite"></p>
+          <a id="saved-products-link" class="saved-products-link" href="#saved-products-title" hidden>
+            Ver productos guardados
+          </a>
         </form>
 
         <!-- Show the purchased items returned by the upload API. -->
         <section id="extraction-result" class="extraction-result" aria-labelledby="result-title" hidden>
           <h2 id="result-title">Artículos del ticket</h2>
+          <p id="receipt-details"></p>
           <ul id="extracted-items"></ul>
         </section>
 
@@ -49,16 +53,51 @@
           <li>
             <h3 data-field="name"></h3>
             <dl>
+              <dt>Texto del ticket</dt>
+              <dd data-field="raw_name"></dd>
+              <dt>Categoría</dt>
+              <dd data-field="subcategory"></dd>
               <dt>Precio unitario</dt>
               <dd data-field="unit_price"></dd>
-              <dt>Unidades</dt>
+              <dt>Importe de la línea</dt>
+              <dd data-field="line_total"></dd>
+              <dt>Cantidad comprada</dt>
               <dd data-field="quantity"></dd>
-              <dt>Tienda</dt>
-              <dd data-field="purchase_location"></dd>
             </dl>
+            <p class="product-review" data-field="review_reasons" hidden></p>
           </li>
         </template>
       </section>
+
+      <section class="card saved-products" aria-labelledby="saved-products-title">
+        <h2 id="saved-products-title">Productos guardados</h2>
+        <p id="saved-products-status" class="status" role="status">Cargando productos…</p>
+        <div id="saved-product-groups"></div>
+      </section>
+
+      <template id="saved-product-template">
+        <li class="saved-product">
+          <div class="saved-product-description">
+            <strong data-field="name"></strong>
+            <p data-field="purchase"></p>
+            <p class="product-review" data-field="review_reasons" hidden></p>
+          </div>
+          <dl class="saved-product-values">
+            <div>
+              <dt>Cantidad</dt>
+              <dd data-field="quantity"></dd>
+            </div>
+            <div>
+              <dt>Precio unitario</dt>
+              <dd data-field="unit_price"></dd>
+            </div>
+            <div>
+              <dt>Importe</dt>
+              <dd data-field="line_total"></dd>
+            </div>
+          </dl>
+        </li>
+      </template>
     </main>
   </body>
 </html>

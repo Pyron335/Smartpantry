@@ -1,30 +1,19 @@
-"""Select the receipt extraction provider from server configuration."""
+"""Connect the configured AI adapters to the receipt processor."""
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from os import getenv
 
-from .contracts import ReceiptExtractor
-from .gemini import open_gemini_extractor
+from .gemini import GeminiProductClassifier, GeminiReceiptExtractor, open_gemini_client
+from .processor import ReceiptProcessor
+
+
+DEFAULT_GEMINI_MODEL = "gemini-3.1-flash-lite"
 
 
 @asynccontextmanager
-async def configured_extractor() -> AsyncIterator[ReceiptExtractor | None]:
-    """Open the configured adapter once during server startup.
-
-    Reads ``SMARTPRINT_AI_PROVIDER``, ``GEMINI_API_KEY``, and
-    ``SMARTPRINT_GEMINI_MODEL`` from the process environment.
-
-    Yields
-    ------
-    ReceiptExtractor | None
-        The active adapter, or ``None`` for photo validation mode.
-
-    Raises
-    ------
-    RuntimeError
-        If the selected provider is unknown or its configuration is incomplete.
-    """
+async def configured_processor() -> AsyncIterator[ReceiptProcessor | None]:
+    """Open the configured adapters once, or select photo validation mode."""
     provider = getenv("SMARTPRINT_AI_PROVIDER", "none").strip().lower()
     if provider == "none":
         yield None
@@ -38,9 +27,19 @@ async def configured_extractor() -> AsyncIterator[ReceiptExtractor | None]:
                 "For local use, run python run_gemini.py to enter the key securely."
             )
 
-        model = getenv("SMARTPRINT_GEMINI_MODEL", "").strip() or "gemini-3.1-flash-lite"
-        async with open_gemini_extractor(api_key, model) as extractor:
-            yield extractor
+        extraction_model = (
+            getenv("SMARTPRINT_GEMINI_EXTRACTION_MODEL", "").strip()
+            or getenv("SMARTPRINT_GEMINI_MODEL", "").strip()
+            or DEFAULT_GEMINI_MODEL
+        )
+        classification_model = (
+            getenv("SMARTPRINT_GEMINI_CLASSIFICATION_MODEL", "").strip() or DEFAULT_GEMINI_MODEL
+        )
+        async with open_gemini_client(api_key) as client:
+            yield ReceiptProcessor(
+                GeminiReceiptExtractor(client, extraction_model),
+                GeminiProductClassifier(client, classification_model),
+            )
         return
 
     raise RuntimeError("SMARTPRINT_AI_PROVIDER must be 'none' or 'gemini'.")

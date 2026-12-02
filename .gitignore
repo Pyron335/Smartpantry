@@ -4,3 +4,6 @@
 .venv/
 # Bytecode generated when Python imports source files.
 __pycache__/
+# Local database and SQLite journal files.
+*.sqlite3
+*.sqlite3-*
