@@ -1,3 +1,3 @@
 """Define the receipt pipeline selected by this benchmark branch."""
 
-DEFAULT_VARIANT = "flash-two-calls"
+DEFAULT_VARIANT = "flash-single"
