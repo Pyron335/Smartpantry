@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+from base64 import b64decode
 from datetime import datetime, timezone
 from getpass import getpass
 from hashlib import sha256
@@ -18,7 +19,7 @@ from httpx2 import AsyncClient, MockTransport, Request, Response
 from ai import DEFAULT_GEMINI_MODEL, GEMINI_VARIANTS, build_gemini_processor
 from ai.contracts import ReceiptExtractionError, Ticket
 from ai.decision import DECISION_MODEL
-from ai.gemini import open_gemini_client
+from ai.gemini import RECEIPT_IMAGE_INSTRUCTION, open_gemini_client
 from receipt_benchmark_cases import CASES, BenchmarkCase
 
 
@@ -59,12 +60,26 @@ class CallRecorder:
     def __init__(self) -> None:
         """Create a fresh recorder for sequential use with a shared HTTP client."""
         self.calls: list[dict] = []
+        self.stages: tuple[str, ...] = ()
+        self.image_sha256 = ""
+
+    def start_trial(self, variant: str, image_sha256: str) -> None:
+        """Set the expected stages and digest for the next receipt trial."""
+        self.calls = []
+        self.stages = STAGES[variant]
+        self.image_sha256 = image_sha256
 
     async def request(self, request: Request) -> None:
-        """Record the model, endpoint, and request timing before network I/O."""
+        """Verify the outbound input and record its metadata before network I/O."""
+        if len(self.calls) >= len(self.stages):
+            raise ValueError("Benchmark encountered an unexpected extra provider request.")
+        stage = self.stages[len(self.calls)]
+        body = json.loads(request.content)
         call = {
-            "model": json.loads(request.content)["model"],
+            "stage": stage,
+            "model": body["model"],
             "endpoint": request.url.path,
+            "input": audit_input(stage, body["input"], self.image_sha256),
             "latency_ms": None,
             "http_status": None,
             "usage": {},
@@ -90,6 +105,32 @@ class CallRecorder:
                 if key.startswith("total_") and type(value) is int and value >= 0
             }
             call["estimated_usd"] = estimated_usd(call["model"], call["usage"])
+
+
+def audit_input(stage: str, content: object, expected_sha256: str) -> dict:
+    """Require the original PNG and only the generic instruction for visual requests."""
+    if stage == "classification":
+        if not isinstance(content, str):
+            raise ValueError("Benchmark classification expects text from the extraction stage.")
+        return {"kind": "text", "image_count": 0}
+
+    instruction = {"type": "text", "text": RECEIPT_IMAGE_INSTRUCTION}
+    if not isinstance(content, list) or len(content) != 2 or content[0] != instruction:
+        raise ValueError("Benchmark vision expects exactly one image and the generic instruction.")
+    image = content[1]
+    if not isinstance(image, dict) or image.get("type") != "image" or image.get("mime_type") != "image/png":
+        raise ValueError("Benchmark vision expects an inline PNG.")
+    try:
+        image_bytes = b64decode(image["data"], validate=True)
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError("Benchmark vision received an invalid inline image.") from error
+    digest = sha256(image_bytes).hexdigest()
+    if not image_bytes.startswith(b"\x89PNG\r\n\x1a\n") or digest != expected_sha256:
+        raise ValueError("Benchmark vision did not send the test case's exact PNG bytes.")
+    return {
+        "kind": "image", "image_count": 1, "mime_type": "image/png", "image_bytes": len(image_bytes),
+        "sha256": digest, "generic_instruction_only": True,
+    }
 
 
 def normalized(value: str | None) -> str:
@@ -199,8 +240,9 @@ async def run_trials(client: AsyncClient, variants: tuple[str, ...], repeats: in
         for index, (case, image) in enumerate(zip(CASES, images, strict=True)):
             set_case(case)
             offset = (index + repetition) % len(variants)
+            image_sha256 = sha256(image).hexdigest()
             for variant in variants[offset:] + variants[:offset]:
-                recorder.calls = []
+                recorder.start_trial(variant, image_sha256)
                 processor = build_gemini_processor(client, variant)
                 started = perf_counter()
                 ticket = None
@@ -215,8 +257,8 @@ async def run_trials(client: AsyncClient, variants: tuple[str, ...], repeats: in
                 elapsed = (perf_counter() - started) * 1000
                 quality_counts = score(case, ticket, incomplete)
                 quality = metrics(quality_counts)
-                for call, stage in zip(recorder.calls, STAGES[variant], strict=False):
-                    call["stage"] = stage
+                for call in recorder.calls:
+                    stage = call["stage"]
                     call["quality"] = {
                         name: value for name, value in quality.items()
                         if stage == "combined" or name in STAGE_QUALITY[stage]
@@ -224,7 +266,7 @@ async def run_trials(client: AsyncClient, variants: tuple[str, ...], repeats: in
                 costs = [call["estimated_usd"] for call in recorder.calls]
                 trials.append({
                     "variant": variant, "case": case.id, "repetition": repetition + 1,
-                    "image_sha256": sha256(image).hexdigest(), "latency_ms": elapsed,
+                    "image_sha256": image_sha256, "latency_ms": elapsed,
                     "estimated_usd": sum(costs) if costs and None not in costs else None,
                     "error": error, "classification_incomplete": incomplete, "calls": recorder.calls,
                     "quality_counts": quality_counts, "quality": quality,
