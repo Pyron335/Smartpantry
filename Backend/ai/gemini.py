@@ -200,10 +200,13 @@ async def _structured_response[Output: BaseModel](
         ) from error
 
 
+RECEIPT_IMAGE_INSTRUCTION = "Read this purchase receipt and return the fields in the response schema."
+
+
 def _receipt_content(image: bytes, media_type: str) -> list[dict[str, str]]:
     """Build the same inline image input for both visual strategies."""
     return [
-        {"type": "text", "text": "Read this purchase receipt and return the fields in the response schema."},
+        {"type": "text", "text": RECEIPT_IMAGE_INSTRUCTION},
         {"type": "image", "data": b64encode(image).decode("ascii"), "mime_type": media_type},
     ]
 

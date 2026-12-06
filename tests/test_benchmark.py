@@ -1,11 +1,13 @@
-"""Verify the benchmark's call counts, pricing, and quality denominators."""
+"""Verify the benchmark's request inputs, call counts, pricing, and quality denominators."""
 
+from base64 import b64encode
 from unittest import IsolatedAsyncioTestCase, TestCase
 
 from ai import DEFAULT_GEMINI_MODEL, GEMINI_VARIANTS
 from ai.contracts import Ticket
 from ai.decision import DECISION_MODEL
-from benchmark_receipts import benchmark, estimated_usd, metrics, score
+from ai.gemini import RECEIPT_IMAGE_INSTRUCTION
+from benchmark_receipts import audit_input, benchmark, estimated_usd, metrics, score
 from receipt_benchmark_cases import CASES
 
 
@@ -14,8 +16,9 @@ class BenchmarkReportTests(IsolatedAsyncioTestCase):
         """Check real client hooks against the three mocked interaction routes."""
         report = await benchmark(None, GEMINI_VARIANTS, 1)
         self.assertEqual(report["mode"], "mock")
-        self.assertEqual(len(report["trials"]), 15)
-        self.assertEqual(sum(len(trial["calls"]) for trial in report["trials"]), 23)
+        self.assertEqual(len(report["trials"]), 27)
+        self.assertEqual(sum(len(trial["calls"]) for trial in report["trials"]), 43)
+        self.assertEqual(len({trial["image_sha256"] for trial in report["trials"]}), 9)
         for case in CASES:
             trials = [trial for trial in report["trials"] if trial["case"] == case.id]
             self.assertEqual(len({trial["image_sha256"] for trial in trials}), 1)
@@ -25,7 +28,28 @@ class BenchmarkReportTests(IsolatedAsyncioTestCase):
                     self.assertEqual(stages, ["combined"])
                 else:
                     self.assertEqual(stages, ["extraction", "classification"] if case.lines else ["extraction"])
+                visual = trial["calls"][0]["input"]
+                self.assertEqual(visual["kind"], "image")
+                self.assertEqual(visual["image_count"], 1)
+                self.assertEqual(visual["mime_type"], "image/png")
+                self.assertEqual(visual["sha256"], trial["image_sha256"])
+                self.assertTrue(visual["generic_instruction_only"])
+                for call in trial["calls"][1:]:
+                    self.assertEqual(call["input"], {"kind": "text", "image_count": 0})
                 self.assertTrue(all(call["estimated_usd"] is not None for call in trial["calls"]))
+
+
+class BenchmarkInputTests(TestCase):
+    def test_visual_audit_rejects_transcriptions_and_the_wrong_image(self):
+        """Reject textual receipt data and mismatched PNG bytes before sending them."""
+        image = CASES[0].image()
+        inline = {"type": "image", "mime_type": "image/png", "data": b64encode(image).decode("ascii")}
+        generic = {"type": "text", "text": RECEIPT_IMAGE_INSTRUCTION}
+        transcript = {"type": "text", "text": CASES[0].lines[0].printed_name}
+        with self.assertRaisesRegex(ValueError, "generic instruction"):
+            audit_input("combined", [transcript, inline], "unused")
+        with self.assertRaisesRegex(ValueError, "exact PNG bytes"):
+            audit_input("extraction", [generic, inline], "wrong digest")
 
 
 class BenchmarkMetricTests(TestCase):
