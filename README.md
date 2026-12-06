@@ -11,6 +11,7 @@ See the [maintainer guide](#maintainer-guide) for how to change the code and the
 ```text
 Backend/
   app.py, run_gemini.py, requirements.txt
+  benchmark_receipts.py, receipt_benchmark_cases.py
   catalog.py, database.py
   ai/                     # Extraction, classification, and data contracts
   data/                   # Catalog and SQLite schema
@@ -26,7 +27,7 @@ Frontend/
       image-pipeline.js, config.js, receipt-api.js
     vendor/               # Local OpenCV.js installation
 tests/
-  test_extraction.py, test_processor.py
+  test_extraction.py, test_processor.py, test_benchmark.py
   scanner_browser.py
 ```
 
@@ -98,21 +99,42 @@ To diagnose a Gemini error while SmartPrint is running, execute `.\.venv\Scripts
 | `SMARTPRINT_AI_PROVIDER` | `gemini` enables extraction. `none` is the default and returns image metadata only. |
 | `GEMINI_API_KEY` | Server-side secret required when Gemini is enabled. |
 | `SMARTPRINT_GEMINI_EXTRACTION_MODEL` | Optional model ID for the image request. It must support images and structured output. Defaults to `gemini-3.1-flash-lite`. |
-| `SMARTPRINT_GEMINI_CLASSIFICATION_MODEL` | Optional model ID for the text request. It must support text and structured output. Defaults to `gemini-3.1-flash-lite`. |
+| `SMARTPRINT_GEMINI_CLASSIFICATION_MODEL` | Optional text model override for `flash-two-calls`. It must support structured output. Defaults to `gemini-3.1-flash-lite`. |
+| `SMARTPRINT_GEMINI_VARIANT` | Optional override for the branch default defined in `Backend/ai/variant.py`. |
 | `SMARTPRINT_GEMINI_MODEL` | Legacy fallback for the extraction model when its new setting is absent. |
 | `SMARTPRINT_DATABASE_PATH` | Optional path to the SQLite file. Defaults to `Backend/data/smartprint.sqlite3`. |
 
-With Gemini enabled, the server uses two independent Interactions API requests with `store=false`.
+With Gemini enabled, the server selects the pipeline defined by the checked-out benchmark branch, unless `SMARTPRINT_GEMINI_VARIANT` overrides it.
 
-1. The visual adapter sends the photo and receives a validated `ExtractedReceipt` with purchase data.
-2. Python assigns zero-based temporary `line_id` values. The text adapter sends each line ID and its normalized product name together with the local category tree.
-3. Python merges the results by ID, preserving the original order and data. A missing, duplicate, or invalid mapping leaves the affected item uncategorized. A provider failure in the text stage leaves all items uncategorized and saves the draft. An explicit `null` indicates an ambiguous or unmatched product and leaves that item pending review.
+| Branch | Pipeline | Receipt processing |
+| --- | --- | --- |
+| `benchmark/flash-single` | `flash-single` | One Gemini 3.1 Flash-Lite interaction reads the image and returns purchase fields and subcategory IDs together. |
+| `benchmark/flash-two-calls` | `flash-two-calls` | Gemini 3.1 Flash-Lite reads the image. A separate Flash-Lite interaction classifies the normalized names. |
+| `benchmark/flash-decision` | `flash-decision` | Gemini 3.1 Flash-Lite reads the image. One Gemini Decision 1 request classifies the normalized names with a choice question per identifiable line. |
 
-The processor skips the text request when the image returns zero items. Each stage has a 30-second limit. The taxonomy is loaded and serialized once per process. Explicit prompt caching is deferred because the Interactions API does not support it, and each receipt uses standalone requests. [Gemini Interactions API overview](https://aistudio.google.com/docs/interactions-overview)
+Interactions use `store=false`. The split pipelines send temporary line IDs and normalized names to their text stage and merge assignments by ID in the original order. They skip the text request for empty receipts. Decision 1 also skips unnamed products. A failed text stage preserves the draft and marks classification incomplete. An explicit `null` leaves a product pending review. Each provider stage has a 30-second limit. [Gemini 3.1 Flash-Lite](https://aistudio.google.com/docs/models/gemini-3.1-flash-lite) · [Gemini Decisions API](https://aistudio.google.com/docs/decisions-api) · [Gemini Interactions API](https://aistudio.google.com/docs/interactions-overview)
 
 To support another provider, implement `ReceiptExtractor.extract` or `ProductClassifier.classify` and inject the adapter into `ReceiptProcessor` in `Backend/ai/__init__.py`. Adapters raise `ReceiptExtractionError` for provider or response failures and `TimeoutError` for timeouts. The upload API uses the same final ticket contract with either adapter.
 
 Use a sample receipt for the first live check. Google handles requests under its API terms. [Interactions data retention](https://aistudio.google.com/docs/interactions-overview#data-storage-retention) · [Gemini data use terms](https://aistudio.google.com/docs/terms)
+
+## Benchmark the receipt pipelines
+
+Run the same suite from any benchmark branch. The first command uses fixtures and mocked HTTP responses to verify the runner. The second runs the pilot against Google, using `GEMINI_API_KEY` from the process or prompting for it with hidden input.
+
+```powershell
+$report = Join-Path $env:LOCALAPPDATA 'SmartPrint\benchmarks\live.json'
+.\.venv\Scripts\python.exe .\Backend\benchmark_receipts.py
+.\.venv\Scripts\python.exe .\Backend\benchmark_receipts.py --live --output $report
+```
+
+The default pilot runs every pipeline once on each of four synthetic Spanish receipts and one negative control, for up to 23 sequential API requests. Cases include abbreviations, quantities, weighed items, repeated products, a discount, a rotated image, and a product outside the taxonomy. Use `--variant` to select one pipeline and `--repeats` for repeated trials. Each pipeline uses the same labelled cases, exact image bytes, and pinned provider models. Trial order rotates across images and repetitions. The runner exercises the application's receipt processor without writing to SQLite or invoking the browser scanner.
+
+- **Latency.** The pipeline timer measures from receipt processing to a validated ticket or failure. Each HTTP timer measures from request dispatch through reading the response body. The report includes medians, nearest-rank p95, and sample counts. With five cases, p95 is the slowest sample, so it describes this pilot only.
+- **Cost.** The report estimates USD from the token usage returned by each API and the published standard paid-tier rates. It includes thinking tokens and discounts cached Flash-Lite input when reported. Samples without sufficient metadata have an unknown cost. The estimate can differ from the actual bill, including on the free tier. [Gemini API pricing](https://aistudio.google.com/docs/pricing)
+- **Quality.** The report scores line precision, recall and F1, quantity/weight/total accuracy, date/store accuracy, and correct taxonomy leaf IDs. Names match against the labelled names and aliases after case, accent and whitespace normalization. Classification accuracy across all expected lines penalizes missed extraction. Accuracy on matched lines and correct abstention help assess classification on products the image model recognized. The small synthetic suite is a smoke test for model quality. For a production comparison, expand the labelled suite to representative photos and increase repetitions.
+
+Use the JSON output to inspect the summary per variant and each call's model, endpoint, HTTP status, token usage, latency, cost estimate, and corresponding quality metrics. The benchmark exits with status 1 when any ticket fails or a split classification is incomplete, and still writes the report.
 
 ## Local database
 

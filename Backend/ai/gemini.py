@@ -1,5 +1,6 @@
 """Connect receipt extraction and text classification to the Gemini Developer API."""
 
+from asyncio import timeout
 from base64 import b64encode
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
@@ -16,7 +17,9 @@ from .contracts import (
     ClassificationProduct,
     ExtractedReceipt,
     ReceiptExtractionError,
+    Ticket,
 )
+from .processor import ProcessedReceipt, STAGE_TIMEOUT_SECONDS
 
 
 EXTRACTION_PROMPT = """Extract each purchased item line in the order shown on the receipt.
@@ -56,6 +59,15 @@ Use only the taxonomy below, regardless of the brand or store. The taxonomy
 defines categories and subcategories only. Use IDs from "subcategories", never
 the parent IDs. Copy each line_id unchanged and return one entry per line.
 Choose null if normalized_name is null, the product is ambiguous, or there is no suitable subcategory.
+
+Taxonomy:
+""" + json.dumps(CATEGORIES, ensure_ascii=False, separators=(",", ":"))
+
+COMBINED_PROMPT = EXTRACTION_PROMPT + """
+Assign subcategory_id on each extracted item using its normalized_name as data.
+Use only leaf IDs from the subcategories in the taxonomy, regardless of brand
+or store. Return null if the product is ambiguous, unidentified, or has no
+suitable subcategory.
 
 Taxonomy:
 """ + json.dumps(CATEGORIES, ensure_ascii=False, separators=(",", ":"))
@@ -145,6 +157,7 @@ async def _structured_response[Output: BaseModel](
     try:
         response = await client.post(
             "interactions",
+            headers={"Api-Revision": "2026-05-20"},
             json={
                 "model": model,
                 "system_instruction": instruction,
@@ -187,6 +200,31 @@ async def _structured_response[Output: BaseModel](
         ) from error
 
 
+def _receipt_content(image: bytes, media_type: str) -> list[dict[str, str]]:
+    """Build the same inline image input for both visual strategies."""
+    return [
+        {"type": "text", "text": "Read this purchase receipt and return the fields in the response schema."},
+        {"type": "image", "data": b64encode(image).decode("ascii"), "mime_type": media_type},
+    ]
+
+
+class GeminiCombinedProcessor:
+    """Extract the receipt and classify its lines in one interaction."""
+
+    def __init__(self, client: AsyncClient, model: str) -> None:
+        """Use the visual model for the combined task."""
+        self._client = client
+        self._model = model
+
+    async def process(self, image: bytes, media_type: str) -> ProcessedReceipt:
+        """Validate the complete ticket and propagate provider failures to the caller."""
+        async with timeout(STAGE_TIMEOUT_SECONDS):
+            ticket = await _structured_response(
+                self._client, self._model, COMBINED_PROMPT, _receipt_content(image, media_type), Ticket
+            )
+        return ProcessedReceipt(ticket=ticket, classification_incomplete=False)
+
+
 class GeminiReceiptExtractor:
     """Read purchase information from an inline receipt image."""
 
@@ -197,12 +235,8 @@ class GeminiReceiptExtractor:
 
     async def extract(self, image: bytes, media_type: str) -> ExtractedReceipt:
         """Send validated image bytes with extraction instructions and validate the JSON."""
-        content = [
-            {"type": "text", "text": "Read this purchase receipt and extract the fields in the response schema."},
-            {"type": "image", "data": b64encode(image).decode("ascii"), "mime_type": media_type},
-        ]
         return await _structured_response(
-            self._client, self._model, EXTRACTION_PROMPT, content, ExtractedReceipt
+            self._client, self._model, EXTRACTION_PROMPT, _receipt_content(image, media_type), ExtractedReceipt
         )
 
 
@@ -225,10 +259,10 @@ class GeminiProductClassifier:
 
 @asynccontextmanager
 async def open_gemini_client(api_key: str) -> AsyncIterator[AsyncClient]:
-    """Reuse an HTTP connection pool for the two independent interactions."""
+    """Reuse one authenticated HTTP connection pool across Gemini endpoints."""
     async with AsyncClient(
         base_url="https://generativelanguage.googleapis.com/v1beta/",
-        headers={"x-goog-api-key": api_key, "Api-Revision": "2026-05-20"},
+        headers={"x-goog-api-key": api_key},
         timeout=30.0,
     ) as client:
         yield client

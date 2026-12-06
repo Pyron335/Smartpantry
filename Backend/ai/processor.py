@@ -3,6 +3,7 @@
 from asyncio import timeout
 from dataclasses import dataclass
 import logging
+from typing import Protocol
 
 from catalog import SUBCATEGORY_IDS
 
@@ -26,6 +27,14 @@ class ProcessedReceipt:
 
     ticket: Ticket
     classification_incomplete: bool
+
+
+class ReceiptPipeline(Protocol):
+    """Produce a validated ticket from an image, independent of the call strategy."""
+
+    async def process(self, image: bytes, media_type: str) -> ProcessedReceipt:
+        """Process the image without storing the resulting ticket."""
+        ...
 
 
 class ReceiptProcessor:

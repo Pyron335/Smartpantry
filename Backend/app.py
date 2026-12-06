@@ -18,7 +18,7 @@ from pydantic import BaseModel, computed_field
 
 from ai import configured_processor
 from ai.contracts import ReceiptExtractionError, ReceiptItem, Ticket
-from ai.processor import ReceiptProcessor
+from ai.processor import ReceiptPipeline
 from catalog import CATEGORIES, Category
 from database import (
     DEFAULT_DATABASE_PATH,
@@ -257,7 +257,7 @@ async def upload_photo(request: Request) -> PhotoReceipt:
     # Decode outside the async event loop so Pillow can run while other requests proceed.
     width, height = await run_in_threadpool(read_dimensions, photo, media_type)
     receipt = PhotoReceipt(media_type=media_type, size_bytes=len(photo), width=width, height=height)
-    processor: ReceiptProcessor | None = request.app.state.receipt_processor
+    processor: ReceiptPipeline | None = request.app.state.receipt_processor
     if processor is None:
         return receipt
 
