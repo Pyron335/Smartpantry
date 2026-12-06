@@ -11,9 +11,18 @@ from .processor import ReceiptProcessor
 DEFAULT_GEMINI_MODEL = "gemini-3.1-flash-lite"
 
 
+def gemini_extraction_model() -> str:
+    """Resolve the extraction model from its override, the legacy setting, or the default."""
+    return (
+        getenv("SMARTPRINT_GEMINI_EXTRACTION_MODEL", "").strip()
+        or getenv("SMARTPRINT_GEMINI_MODEL", "").strip()
+        or DEFAULT_GEMINI_MODEL
+    )
+
+
 @asynccontextmanager
 async def configured_processor() -> AsyncIterator[ReceiptProcessor | None]:
-    """Open the configured adapters once, or select photo validation mode."""
+    """Yield a processor sharing one Gemini client, or None in photo validation mode."""
     provider = getenv("SMARTPRINT_AI_PROVIDER", "none").strip().lower()
     if provider == "none":
         yield None
@@ -27,11 +36,7 @@ async def configured_processor() -> AsyncIterator[ReceiptProcessor | None]:
                 "For local use, run python run_gemini.py to enter the key securely."
             )
 
-        extraction_model = (
-            getenv("SMARTPRINT_GEMINI_EXTRACTION_MODEL", "").strip()
-            or getenv("SMARTPRINT_GEMINI_MODEL", "").strip()
-            or DEFAULT_GEMINI_MODEL
-        )
+        extraction_model = gemini_extraction_model()
         classification_model = (
             getenv("SMARTPRINT_GEMINI_CLASSIFICATION_MODEL", "").strip() or DEFAULT_GEMINI_MODEL
         )

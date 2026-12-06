@@ -1,0 +1,106 @@
+#open-camera { margin-top: 0; }
+#drop-zone { margin-top: .75rem; }
+.scanner-hint { margin: 0 0 .85rem; color: var(--muted); line-height: 1.45; }
+.scanner-mode {
+  margin: -.4rem 0 1rem;
+  padding: .65rem .8rem;
+  border-radius: .6rem;
+  background: #f0ecfc;
+  color: #443381;
+  font-size: .9rem;
+  line-height: 1.4;
+}
+
+.scanner-stage {
+  position: relative;
+  width: min(100%, calc(var(--media-ratio, 1) * 62vh));
+  width: min(100%, calc(var(--media-ratio, 1) * 62svh));
+  margin-inline: auto;
+  background: #232133;
+}
+
+.scanner-stage video,
+.scanner-stage canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.scanner-outline {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.scanner-outline polygon {
+  fill: #8be5b31a;
+  stroke: #8be5b3;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+button.crop-handle {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  min-height: 0;
+  height: 44px;
+  padding: 0;
+  margin: 0;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: transparent;
+  cursor: grab;
+  touch-action: none;
+  z-index: 1;
+}
+
+button.crop-handle:hover:enabled { background: #5138b533; }
+button.crop-handle:disabled { opacity: .5; }
+button.crop-handle::after {
+  content: "";
+  width: 15px;
+  height: 15px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 1px #232133;
+}
+
+.scanner-crop-scroll {
+  max-height: calc(62vh + 44px);
+  max-height: calc(62svh + 44px);
+  overflow: auto;
+  padding-inline: 22px;
+}
+
+#crop-stage {
+  width: min(100%, max(88px, calc(var(--media-ratio, 1) * 62vh)));
+  width: min(100%, max(88px, calc(var(--media-ratio, 1) * 62svh)));
+  margin-block: 22px;
+}
+
+button.scanner-secondary { margin-top: .6rem; color: var(--accent); background: #f0ecfc; }
+button.scanner-secondary:hover:enabled { background: #e8dffd; }
+button.scanner-secondary:disabled { color: var(--muted); }
+
+.scanner-preview-scroll {
+  max-height: 63vh;
+  max-height: 63svh;
+  overflow: auto;
+  border: 1px solid #e6e3ef;
+  border-radius: .7rem;
+  background: #f9f7fe;
+}
+
+.scanner-preview-scroll img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-inline: auto;
+}

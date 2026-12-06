@@ -7,3 +7,5 @@ __pycache__/
 # Local database and SQLite journal files.
 *.sqlite3
 *.sqlite3-*
+# OpenCV.js is installed from the versioned upstream build documented in README.md.
+/Frontend/static/vendor/opencv-4.12.0.js

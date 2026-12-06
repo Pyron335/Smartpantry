@@ -14,18 +14,25 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
-from pydantic import BaseModel
+from pydantic import BaseModel, computed_field
 
 from ai import configured_processor
 from ai.contracts import ReceiptExtractionError, ReceiptItem, Ticket
 from ai.processor import ReceiptProcessor
 from catalog import CATEGORIES, Category
-from database import DEFAULT_DATABASE_PATH, initialize_database, list_saved_products, save_receipt
+from database import (
+    DEFAULT_DATABASE_PATH,
+    delete_saved_product,
+    delete_saved_receipts,
+    initialize_database,
+    list_saved_products,
+    save_receipt,
+)
 
 
 # Resolve frontend files relative to this module so their location is independent
 # of the server's working directory.
-WEB_DIR = Path(__file__).resolve().parent / "web"
+WEB_DIR = Path(__file__).resolve().parent.parent / "Frontend"
 
 # Bound the upload in bytes and the decoded image in pixels. The format map ties
 # the HTTP media type to the Pillow decoder that is allowed to open the upload.
@@ -95,10 +102,17 @@ class PhotoReceipt(BaseModel):
 class SavedProduct(ReceiptItem):
     """A stored line with its purchase details and resolved category names."""
 
+    id: str
     category: str | None
     subcategory: str | None
     purchase_date: date | None
     purchase_location: str | None
+
+    @computed_field
+    @property
+    def name(self) -> str | None:
+        """Expose the saved display name under the existing API field."""
+        return self.normalized_name
 
 
 @app.get("/", include_in_schema=False)
@@ -113,6 +127,19 @@ def index() -> FileResponse:
     return FileResponse(WEB_DIR / "index.html")
 
 
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon() -> FileResponse:
+    """Serve the browser tab icon from the frontend assets."""
+    return FileResponse(WEB_DIR / "static" / "favicon.ico", media_type="image/vnd.microsoft.icon")
+
+
+@app.get("/api/status", include_in_schema=False)
+def scanner_status(request: Request, response: Response) -> dict[str, bool]:
+    """Report the current extraction mode without making a Gemini request."""
+    response.headers["Cache-Control"] = "no-store"
+    return {"extraction_enabled": request.app.state.receipt_processor is not None}
+
+
 @app.get("/api/categories")
 def categories() -> list[Category]:
     """Return the catalog used to resolve category labels in the browser."""
@@ -121,7 +148,7 @@ def categories() -> list[Category]:
 
 @app.get("/api/products")
 def saved_products(request: Request, response: Response) -> list[SavedProduct]:
-    """Return purchase lines from SQLite, including uncategorized lines."""
+    """Return the full purchase history with category labels and review information."""
     response.headers["Cache-Control"] = "no-store"
     try:
         rows = list_saved_products(request.app.state.database_path)
@@ -129,6 +156,28 @@ def saved_products(request: Request, response: Response) -> list[SavedProduct]:
         logger.error("Saved product query failed (%s).", type(error).__name__)
         raise HTTPException(500, "No se pudieron cargar los productos guardados.") from error
     return [SavedProduct.model_validate(row) for row in rows]
+
+
+@app.delete("/api/receipts", status_code=204)
+def clear_receipts(request: Request) -> Response:
+    """Clear tickets and purchase lines in one transaction and return HTTP 204."""
+    try:
+        delete_saved_receipts(request.app.state.database_path)
+    except SQLiteError as error:
+        logger.error("Receipt deletion failed (%s).", type(error).__name__)
+        raise HTTPException(500, "No se pudo borrar el historial. Inténtalo de nuevo.") from error
+    return Response(status_code=204)
+
+
+@app.delete("/api/products/{item_id}", status_code=204)
+def clear_product(request: Request, item_id: str) -> Response:
+    """Delete one purchase line by stable ID and return HTTP 204 if it is already absent."""
+    try:
+        delete_saved_product(request.app.state.database_path, item_id)
+    except SQLiteError as error:
+        logger.error("Purchase line deletion failed (%s).", type(error).__name__)
+        raise HTTPException(500, "No se pudo borrar el producto. Inténtalo de nuevo.") from error
+    return Response(status_code=204)
 
 
 def read_dimensions(photo: bytearray, media_type: str) -> tuple[int, int]:
@@ -218,7 +267,7 @@ async def upload_photo(request: Request) -> PhotoReceipt:
         raise HTTPException(504, "El análisis del ticket tardó demasiado. Inténtalo de nuevo.") from error
     except ReceiptExtractionError as error:
         logger.warning("Receipt extraction failed. %s", error)
-        raise HTTPException(502, "No se pudo analizar el ticket. Inténtalo de nuevo.") from error
+        raise HTTPException(502, error.public_message or "No se pudo analizar el ticket. Inténtalo de nuevo.") from error
 
     ticket = processed.ticket
     receipt.extraction = ticket

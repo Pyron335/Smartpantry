@@ -1,13 +1,7 @@
-/* Handle receipt uploads and display the saved purchase lines. */
+import { mountScanner } from "./scanner/scanner.js";
 const form = document.querySelector("#upload-form");
-const input = document.querySelector("#photo");
-const dropZone = document.querySelector("#drop-zone");
-const preview = document.querySelector("#preview");
-const uploadIcon = document.querySelector("#upload-icon");
-const pickerLabel = document.querySelector("#picker-label");
-const filename = document.querySelector("#filename");
-const submit = document.querySelector("#submit");
 const statusMessage = document.querySelector("#status");
+const extractionMode = document.querySelector("#extraction-mode");
 const extractionResult = document.querySelector("#extraction-result");
 const receiptDetails = document.querySelector("#receipt-details");
 const extractedItems = document.querySelector("#extracted-items");
@@ -16,10 +10,8 @@ const savedProductsStatus = document.querySelector("#saved-products-status");
 const savedProductGroups = document.querySelector("#saved-product-groups");
 const savedProductTemplate = document.querySelector("#saved-product-template");
 const savedProductsLink = document.querySelector("#saved-products-link");
+const deleteHistory = document.querySelector("#delete-history");
 
-// Match the server's accepted media types and byte limit for immediate feedback.
-const supportedTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
-const maxBytes = 10_000_000;
 const missingValue = "Sin dato";
 const priceFormat = new Intl.NumberFormat("es-ES", {
   style: "currency",
@@ -34,11 +26,11 @@ const reviewMessages = {
   missing_subcategory: "Falta la subcategoría.",
   missing_line_total: "Falta el importe total de la línea.",
 };
-// Keep the selected file and its temporary preview URL for the lifetime of the selection.
-let photo;
-let previewUrl;
 let subcategoryLabels;
 let savedProductsRequest;
+let scanResults;
+let savedProducts = [];
+let deletionPending = false;
 
 /**
  * Update the live status message and its visual state.
@@ -51,16 +43,19 @@ function showStatus(message, state = "") {
   statusMessage.dataset.state = state;
 }
 
+/** Format purchased kilograms or whole pieces for display. */
 function formatPurchasedQuantity({ quantity, weight_kg: weight }) {
   if (weight != null) return `${quantityFormat.format(weight)} kg`;
   return quantity == null ? missingValue : `${quantity} ud.`;
 }
 
+/** Format the API's derived price using the quantity or weight basis of the line. */
 function formatUnitPrice({ unit_price: price, quantity, weight_kg: weight }) {
   if (price == null || (weight == null && quantity == null)) return missingValue;
   return priceFormat.format(price) + (weight == null ? "" : "/kg");
 }
 
+/** Display known review codes as localized messages in the supplied item row. */
 function showReviewReasons(row, item) {
   const review = row.querySelector('[data-field="review_reasons"]');
   const reasons = item.review_reasons?.map((reason) => reviewMessages[reason]).filter(Boolean);
@@ -68,11 +63,11 @@ function showReviewReasons(row, item) {
   review.hidden = !review.textContent;
 }
 
-/** Display the receipt and resolve category labels from the local catalog. */
-async function showExtraction(ticket) {
+/** Resolve category labels and render the extracted lines if the scan is still current. */
+async function showExtraction(ticket, signal) {
   if (!subcategoryLabels) {
     try {
-      const response = await fetch("/api/categories");
+      const response = await fetch("/api/categories", { signal });
       if (response.ok) {
         const categories = await response.json();
         subcategoryLabels = new Map(categories.flatMap(({ name, subcategories }) =>
@@ -83,14 +78,14 @@ async function showExtraction(ticket) {
       // The ticket remains readable if the catalog request fails.
     }
   }
+  if (signal.aborted) return;
   receiptDetails.textContent =
     `Fecha de compra: ${ticket.purchase_date ?? missingValue} · Tienda: ${ticket.purchase_location ?? missingValue}`;
   const rows = document.createDocumentFragment();
   for (const item of ticket.items) {
     const row = itemTemplate.content.cloneNode(true);
     row.querySelector('[data-field="name"]').textContent =
-      item.normalized_name ?? item.name ?? "Artículo sin identificar";
-    row.querySelector('[data-field="raw_name"]').textContent = item.name ?? missingValue;
+      item.normalized_name ?? "Artículo sin identificar";
     row.querySelector('[data-field="subcategory"]').textContent = item.subcategory_id === null
       ? "Sin clasificar"
       : subcategoryLabels?.get(item.subcategory_id) ?? `Subcategoría ${item.subcategory_id}`;
@@ -105,7 +100,9 @@ async function showExtraction(ticket) {
   extractionResult.hidden = false;
 }
 
+/** Sort and group the current purchase history, then replace the complete list. */
 function renderSavedProducts(products) {
+  savedProducts = products;
   const groups = new Map();
   products.sort((first, second) =>
     Number(first.category === null) - Number(second.category === null)
@@ -138,11 +135,14 @@ function renderSavedProducts(products) {
     subcategories.get(product.subcategory).append(renderSavedProduct(product));
   }
   savedProductGroups.replaceChildren(content);
+  updateDeletionControls();
 }
 
+/** Populate one saved-product row, including its stable deletion ID. */
 function renderSavedProduct(product) {
   const row = savedProductTemplate.content.cloneNode(true);
-  row.querySelector('[data-field="name"]').textContent = product.name ?? "Artículo sin identificar";
+  const name = product.name ?? "Artículo sin identificar";
+  row.querySelector('[data-field="name"]').textContent = name;
   const purchaseDate = product.purchase_date
     ? dateFormat.format(new Date(`${product.purchase_date}T00:00:00Z`))
     : null;
@@ -153,10 +153,14 @@ function renderSavedProduct(product) {
   row.querySelector('[data-field="unit_price"]').textContent = formatUnitPrice(product);
   row.querySelector('[data-field="line_total"]').textContent =
     product.line_total === null ? missingValue : priceFormat.format(product.line_total);
+  const deleteProduct = row.querySelector("[data-delete-product]");
+  deleteProduct.dataset.deleteProduct = product.id ?? "";
+  deleteProduct.setAttribute("aria-label", `Borrar ${name}`);
   showReviewReasons(row, product);
   return row;
 }
 
+/** Reload the unpaginated history and discard any superseded response. */
 async function loadSavedProducts() {
   savedProductsRequest?.abort();
   const request = new AbortController();
@@ -165,6 +169,7 @@ async function loadSavedProducts() {
     const response = await fetch("/api/products", { cache: "no-store", signal: request.signal });
     if (!response.ok) throw new Error("Saved products request failed.");
     const products = await response.json();
+    if (request.signal.aborted) return;
     renderSavedProducts(products);
     savedProductsStatus.dataset.state = "";
     savedProductsStatus.textContent = products.length ? "" : "Aún no hay productos guardados.";
@@ -175,138 +180,98 @@ async function loadSavedProducts() {
   }
 }
 
-/**
- * Check a selected file and prepare its local preview for upload.
- * @param {File|undefined} file First file from the picker or drop. An absent file leaves the current selection in place.
- * @returns {void} Updates the preview and enables submission when the file passes the local checks.
- */
-function selectPhoto(file) {
-  if (!file) return;
-
-  // Release the previous preview before replacing the current selection.
-  if (previewUrl) URL.revokeObjectURL(previewUrl);
-  previewUrl = undefined;
-  preview.removeAttribute("src");
-  preview.hidden = true;
-  uploadIcon.hidden = false;
-  pickerLabel.textContent = "Seleccionar foto";
-  filename.hidden = true;
-  submit.disabled = true;
-  photo = undefined;
-  extractionResult.hidden = true;
-  savedProductsLink.hidden = true;
-  showStatus("");
-
-  if (!supportedTypes.has(file.type)) {
-    showStatus("Selecciona una imagen JPG, PNG o WebP.", "error");
-    return;
+/** Synchronize deletion buttons with the rendered rows and any pending deletion. */
+function updateDeletionControls() {
+  deleteHistory.hidden = savedProducts.length === 0;
+  deleteHistory.disabled = deletionPending;
+  for (const button of savedProductGroups.querySelectorAll("[data-delete-product]")) {
+    button.hidden = !button.dataset.deleteProduct;
+    button.disabled = deletionPending;
   }
-  if (file.size === 0 || file.size > maxBytes) {
-    showStatus("Selecciona una foto de hasta 10 MB que no esté vacía.", "error");
-    return;
-  }
-
-  photo = file;
-  previewUrl = URL.createObjectURL(photo);
-  preview.src = previewUrl;
-  preview.hidden = false;
-  uploadIcon.hidden = true;
-  pickerLabel.textContent = "Cambiar foto";
-  filename.textContent = photo.name;
-  filename.hidden = false;
-  submit.disabled = false;
 }
 
-/**
- * Read the file from the picker and reset the native input so the same file can be selected again.
- * The callback reads the input directly and takes no parameters.
- * @returns {void}
- */
-input.addEventListener("change", () => {
-  selectPhoto(input.files[0]);
-  input.value = "";
-});
-
-/**
- * Allow dropping a file and highlight the picker while it is available.
- * @param {DragEvent} event Browser event fired while an item is over the picker.
- * @returns {void}
- */
-dropZone.addEventListener("dragover", (event) => {
-  event.preventDefault();
-  if (!input.disabled) dropZone.classList.add("dragging");
-});
-
-/**
- * Clear the drag highlight when the item leaves the picker.
- * The callback takes no parameters.
- * @returns {void}
- */
-dropZone.addEventListener("dragleave", () => dropZone.classList.remove("dragging"));
-
-/**
- * Handle a drop without opening the file in the browser or changing an upload in progress.
- * @param {DragEvent} event Browser event whose dataTransfer holds the dropped files.
- * @returns {void} Passes the first file to the selection handler when the picker is available.
- */
-dropZone.addEventListener("drop", (event) => {
-  event.preventDefault();
-  dropZone.classList.remove("dragging");
-  if (!input.disabled) selectPhoto(event.dataTransfer.files[0]);
-});
-
-/**
- * Submit the selected photo and display the server result in the current page.
- * @param {SubmitEvent} event Form event whose default navigation is prevented.
- * @returns {Promise<void>} Resolves after the interface reflects success or an error.
- */
-form.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  if (!photo || submit.disabled) return;
-
-  submit.disabled = true;
-  input.disabled = true;
-  submit.textContent = "Procesando…";
-  showStatus("Procesando la foto del ticket…");
+/** Delete one saved line by ID, or clear all history when the ID is omitted. */
+async function deletePurchases(productId) {
+  if (deletionPending) return;
+  deletionPending = true;
+  updateDeletionControls();
+  savedProductsStatus.dataset.state = "";
+  savedProductsStatus.textContent = productId ? "Borrando producto…" : "Borrando historial…";
 
   try {
-    // Send the original image bytes as the request body with the image media type.
-    const response = await fetch("/api/photos", {
-      method: "POST",
-      headers: { "Content-Type": photo.type },
-      body: photo,
-    });
-    const data = await response.json().catch(() => null);
-    if (!response.ok || !data) {
-      showStatus(data?.detail || "No se pudo procesar la foto. Inténtalo de nuevo.", "error");
-      submit.disabled = false;
-      return;
+    const url = productId ? `/api/products/${encodeURIComponent(productId)}` : "/api/receipts";
+    const response = await fetch(url, { method: "DELETE" });
+    if (response.status !== 204) {
+      const body = await response.json().catch(() => null);
+      throw new Error(body?.detail || "No se pudo completar el borrado.");
     }
 
-    if (!data.extraction) {
-      showStatus("Foto recibida. Activa la extracción con IA en el servidor para ver los datos.");
-    } else if (data.extraction.items.length === 0) {
-      showStatus("No se encontraron artículos legibles en la foto.");
-    } else {
-      void loadSavedProducts();
-      savedProductsLink.hidden = false;
-      const hasUnclassifiedItems = data.extraction.items.some((item) => item.subcategory_id === null);
-      let message = "Ticket guardado como borrador.";
-      if (data.classification_incomplete) {
-        message = "Ticket guardado. La clasificación quedó incompleta. Revisa los artículos sin categoría.";
-      } else if (hasUnclassifiedItems) {
-        message = "Ticket guardado. Los artículos sin categoría aparecen en Pendientes de clasificación.";
-      }
-      showStatus(message, "success");
-      await showExtraction(data.extraction);
-    }
-  } catch {
-    showStatus("No se pudo conectar con el servidor. Inténtalo de nuevo.", "error");
-    submit.disabled = false;
+    savedProductsRequest?.abort();
+    renderSavedProducts(productId ? savedProducts.filter(({ id }) => id !== productId) : []);
+    scanResults?.abort();
+    extractionResult.hidden = true;
+    savedProductsLink.hidden = true;
+    showStatus("");
+    savedProductsStatus.dataset.state = "success";
+    savedProductsStatus.textContent = productId ? "Producto borrado." : "Historial borrado.";
+    document.querySelector("#saved-products-title").focus();
+  } catch (error) {
+    savedProductsStatus.dataset.state = "error";
+    savedProductsStatus.textContent = error instanceof TypeError ? "No se pudo contactar con el servidor." : error.message;
   } finally {
-    input.disabled = false;
-    submit.textContent = "Subir foto";
+    deletionPending = false;
+    updateDeletionControls();
   }
+}
+
+deleteHistory.addEventListener("click", () => void deletePurchases());
+savedProductGroups.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-delete-product]");
+  if (button?.dataset.deleteProduct) void deletePurchases(button.dataset.deleteProduct);
+});
+
+/** Show the validation-only notice using the backend's current extraction mode. */
+async function showExtractionMode() {
+  try {
+    const response = await fetch("/api/status", { cache: "no-store" });
+    if (!response.ok) return;
+    const { extraction_enabled: enabled } = await response.json();
+    extractionMode.hidden = enabled !== false;
+  } catch {
+    // The upload response always reports whether the ticket was processed.
+  }
+}
+
+mountScanner(form, {
+  onScanStarted() {
+    scanResults?.abort();
+    scanResults = new AbortController();
+    extractionResult.hidden = true;
+    savedProductsLink.hidden = true;
+  },
+  async onResult(data) {
+    if (!data.extraction) {
+      extractionMode.hidden = false;
+      showStatus("Ticket recibido y validado. Gemini está desactivado en este servidor.", "success");
+      return;
+    }
+    if (data.extraction.items.length === 0) {
+      showStatus("Gemini no encontró artículos legibles en el ticket.");
+      return;
+    }
+    void loadSavedProducts();
+    savedProductsLink.hidden = false;
+    const hasUnclassifiedItems = data.extraction.items.some((item) => item.subcategory_id === null);
+    let message = "Ticket guardado como borrador.";
+    if (data.classification_incomplete) {
+      message = "Ticket guardado. La clasificación quedó incompleta. Revisa los artículos sin categoría.";
+    } else if (hasUnclassifiedItems) {
+      message = "Ticket guardado. Los artículos sin categoría aparecen en Pendientes de clasificación.";
+    }
+    showStatus(message, "success");
+    await showExtraction(data.extraction, scanResults.signal);
+  },
 });
 
 void loadSavedProducts();
+void showExtractionMode();

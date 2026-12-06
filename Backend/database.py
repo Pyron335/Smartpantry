@@ -13,16 +13,26 @@ DEFAULT_DATABASE_PATH = DATA_DIR / "smartprint.sqlite3"
 
 
 def _connect(path: Path) -> sqlite3.Connection:
+    """Open a request-scoped connection with foreign-key enforcement enabled."""
     connection = sqlite3.connect(path)
     connection.execute("PRAGMA foreign_keys = ON")
     return connection
 
 
 def initialize_database(path: Path) -> None:
-    """Create the tables and seed the catalog without removing existing data."""
+    """Create missing tables, backfill stable line IDs, and refresh the local catalog.
+
+    Run the ID backfill and catalog writes under the same SQLite write transaction.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     with closing(_connect(path)) as connection, connection:
         connection.executescript((DATA_DIR / "schema.sql").read_text(encoding="utf-8"))
+        connection.execute("BEGIN IMMEDIATE")
+        columns = {column[1] for column in connection.execute("PRAGMA table_info(receipt_items)")}
+        if "item_id" not in columns:
+            connection.execute("ALTER TABLE receipt_items ADD COLUMN item_id TEXT")
+        connection.execute("UPDATE receipt_items SET item_id = lower(hex(randomblob(16))) WHERE item_id IS NULL")
+        connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS receipt_items_item_id ON receipt_items(item_id)")
         connection.executemany(
             """INSERT INTO categories (id, name) VALUES (?, ?)
                ON CONFLICT(id) DO UPDATE SET name = excluded.name""",
@@ -40,7 +50,7 @@ def initialize_database(path: Path) -> None:
 
 
 def save_receipt(path: Path, ticket: Ticket) -> int:
-    """Save a ticket and its purchase lines in one transaction."""
+    """Insert a ticket and its ordered lines atomically, then return the ticket ID."""
     with closing(_connect(path)) as connection, connection:
         cursor = connection.execute(
             "INSERT INTO receipts (purchase_date, purchase_location) VALUES (?, ?)",
@@ -51,14 +61,13 @@ def save_receipt(path: Path, ticket: Ticket) -> int:
         # Decimal values are stored as text so SQLite preserves their exact value in euros or kg.
         connection.executemany(
             """INSERT INTO receipt_items (
-                   receipt_id, line_number, name, normalized_name, subcategory_id,
+                   item_id, receipt_id, line_number, normalized_name, subcategory_id,
                    quantity, weight_kg, unit_price, line_total, needs_review
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               ) VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 (
                     receipt_id,
                     line_number,
-                    item.name,
                     item.normalized_name,
                     item.subcategory_id,
                     item.quantity,
@@ -73,13 +82,41 @@ def save_receipt(path: Path, ticket: Ticket) -> int:
     return receipt_id
 
 
+def delete_saved_receipts(path: Path) -> None:
+    """Remove purchase lines before their ticket headers in a single transaction."""
+    with closing(_connect(path)) as connection, connection:
+        connection.execute("DELETE FROM receipt_items")
+        connection.execute("DELETE FROM receipts")
+
+
+def delete_saved_product(path: Path, item_id: str) -> None:
+    """Remove a line by its stable public ID, plus its ticket header if it becomes empty."""
+    with closing(_connect(path)) as connection, connection:
+        with closing(connection.execute(
+            "DELETE FROM receipt_items WHERE item_id = ? RETURNING receipt_id", (item_id,),
+        )) as deleted:
+            row = deleted.fetchone()
+        if row is not None:
+            connection.execute(
+                """DELETE FROM receipts WHERE id = ?
+                   AND NOT EXISTS (SELECT 1 FROM receipt_items WHERE receipt_id = receipts.id)""",
+                row,
+            )
+
+
 def list_saved_products(path: Path) -> list[dict[str, object]]:
-    """Return one row per saved purchase line with its catalog and receipt details."""
+    """Materialize all saved lines with their catalog and receipt details.
+
+    Prefer normalized names and fall back to the printed name in legacy databases.
+    Convert stored decimal strings to Decimal before constructing response models.
+    """
     with closing(_connect(path)) as connection:
         connection.row_factory = sqlite3.Row
+        columns = {column["name"] for column in connection.execute("PRAGMA table_info(receipt_items)")}
+        # Older tickets may only have the printed name. Use it when reading those rows.
+        display_name = "COALESCE(i.normalized_name, i.name)" if "name" in columns else "i.normalized_name"
         rows = connection.execute(
-            """SELECT COALESCE(i.normalized_name, i.name) AS name,
-                      i.normalized_name, i.subcategory_id,
+            f"""SELECT i.item_id AS id, {display_name} AS normalized_name, i.subcategory_id,
                       c.name AS category, s.name AS subcategory,
                       r.purchase_date, r.purchase_location,
                       i.quantity, i.weight_kg, i.line_total

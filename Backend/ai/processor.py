@@ -22,26 +22,33 @@ STAGE_TIMEOUT_SECONDS = 30
 
 @dataclass(frozen=True)
 class ProcessedReceipt:
+    """Contain the validated ticket and whether its classification was partial."""
+
     ticket: Ticket
     classification_incomplete: bool
 
 
 class ReceiptProcessor:
+    """Coordinate receipt extraction and classification through provider interfaces."""
+
     def __init__(self, extractor: ReceiptExtractor, classifier: ProductClassifier) -> None:
+        """Store the adapters supplied by the application's lifespan."""
         self._extractor = extractor
         self._classifier = classifier
 
     async def process(self, image: bytes, media_type: str) -> ProcessedReceipt:
-        """Return validated purchase data even if classification cannot be completed."""
+        """Extract, classify, and merge purchase lines in their original order.
+
+        Apply a separate timeout to each provider stage. Extraction errors propagate
+        to the caller. Classification errors preserve the ticket for review.
+        """
         async with timeout(STAGE_TIMEOUT_SECONDS):
             receipt = await self._extractor.extract(image, media_type)
 
-        products: list[ClassificationProduct] = []
-        for line_id, item in enumerate(receipt.items):
-            product = ClassificationProduct(line_id=line_id, normalized_name=item.normalized_name)
-            if item.name is not None and item.name != item.normalized_name:
-                product["original_name"] = item.name
-            products.append(product)
+        products = [
+            ClassificationProduct(line_id=line_id, normalized_name=item.normalized_name)
+            for line_id, item in enumerate(receipt.items)
+        ]
 
         incomplete = False
         classifications: dict[int, int | None] = {}

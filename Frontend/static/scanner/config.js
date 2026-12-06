@@ -1,0 +1,20 @@
+/** Shared browser limits, processing defaults, and opt-in timing settings. */
+export const config = Object.freeze({
+  liveDetectionIntervalMs: 260,
+  liveDetectionSide: 480,
+  stillDetectionSide: 960,
+  cropMargin: 0.035,
+  minShortSide: 240,
+  minLongSide: 480,
+  maxInputBytes: 25_000_000,
+  maxInputPixels: 25_000_000,
+  referenceShortSide: 1024,
+  referenceLongSide: 3072,
+  maxLongSide: 5600,
+  maxUploadBytes: 10_000_000,
+  jpegQuality: 0.88,
+  minJpegQuality: 0.85,
+  opencvUrl: "/static/vendor/opencv-4.12.0.js",
+  opencvTimeoutMs: 30000,
+  metricsEnabled: new URLSearchParams(location.search).get("scannerMetrics") === "1",
+});

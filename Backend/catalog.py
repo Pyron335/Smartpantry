@@ -6,11 +6,15 @@ from typing import TypedDict
 
 
 class Subcategory(TypedDict):
+    """Describe a leaf entry that can be assigned to a purchase line."""
+
     id: int
     name: str
 
 
 class Category(TypedDict):
+    """Describe a parent category and its assignable subcategories."""
+
     id: int
     name: str
     subcategories: list[Subcategory]

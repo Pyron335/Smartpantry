@@ -3,10 +3,11 @@
 import json
 import os
 import sqlite3
+from asyncio import run
 from base64 import b64decode
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, redirect_stdout
 from functools import partial
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -20,6 +21,7 @@ from ai.contracts import Ticket
 from app import app
 from catalog import CATEGORIES
 from database import initialize_database, save_receipt
+from run_gemini import diagnose_gemini
 
 
 def gemini_response(output):
@@ -45,12 +47,12 @@ class ExtractionTests(TestCase):
             "purchase_location": "Supermercado de ejemplo",
             "items": [
                 {
-                    "name": "LECHE SEMI", "normalized_name": "Leche semidesnatada",
+                    "normalized_name": "Leche semidesnatada",
                     "subcategory_id": 72, "quantity": 2, "weight_kg": None,
                     "line_total": 1.90,
                 },
                 {
-                    "name": "MANZANA GOLDEN", "normalized_name": "Manzana Golden",
+                    "normalized_name": "Manzana Golden",
                     "subcategory_id": 27, "quantity": None, "weight_kg": 0.8,
                     "line_total": 1.20,
                 },
@@ -92,8 +94,8 @@ class ExtractionTests(TestCase):
             schema = payload["response_format"]["schema"]
             if payload["model"] == "text-test-model":
                 self.assertEqual(json.loads(payload["input"]), {"products": [
-                    {"line_id": 0, "normalized_name": "Leche semidesnatada", "original_name": "LECHE SEMI"},
-                    {"line_id": 1, "normalized_name": "Manzana Golden", "original_name": "MANZANA GOLDEN"},
+                    {"line_id": 0, "normalized_name": "Leche semidesnatada"},
+                    {"line_id": 1, "normalized_name": "Manzana Golden"},
                 ]})
                 self.assertEqual(json.loads(payload["system_instruction"].split("Taxonomy:\n", 1)[1]), CATEGORIES)
                 self.assertEqual(set(schema["$defs"]["Classification"]["required"]), {"line_id", "subcategory_id"})
@@ -103,18 +105,25 @@ class ExtractionTests(TestCase):
                 ]})
 
             self.assertEqual(payload["model"], "visual-test-model")
-            self.assertEqual(payload["input"][0]["mime_type"], "image/png")
-            self.assertEqual(b64decode(payload["input"][0]["data"]), self.photo)
+            instruction, image = payload["input"]
+            self.assertEqual(instruction["type"], "text")
+            self.assertEqual(image["type"], "image")
+            self.assertEqual(image["mime_type"], "image/png")
+            self.assertEqual(b64decode(image["data"]), self.photo)
             self.assertNotIn("Taxonomy:", payload["system_instruction"])
             self.assertNotIn("Leche y bebidas vegetales", payload["system_instruction"])
             self.assertEqual(set(schema["required"]), set(self.extracted_ticket))
             self.assertEqual(schema["properties"]["items"]["type"], "array")
             item_schema = schema["$defs"]["ExtractedProduct"]
             self.assertEqual(set(item_schema["required"]), set(self.extracted_ticket["items"][0]))
-            self.assertEqual(item_schema["properties"]["line_total"]["anyOf"][0]["type"], "number")
+            self.assertEqual(item_schema["properties"]["line_total"]["type"], ["number", "null"])
+            weight = item_schema["properties"]["weight_kg"]
+            self.assertEqual(weight["type"], ["number", "null"])
+            self.assertEqual(weight["minimum"], 0)
+            self.assertNotIn("gt", weight)
             self.assertNotIn("price_per_kg", payload["system_instruction"])
             self.assertTrue(
-                {"subcategory_id", "line_id", "unit_price", "price_per_kg", "needs_review"}
+                {"name", "original_name", "subcategory_id", "line_id", "unit_price", "price_per_kg", "needs_review"}
                 .isdisjoint(item_schema["properties"])
             )
             unit_item, weighted_item = self.extracted_ticket["items"]
@@ -123,6 +132,7 @@ class ExtractionTests(TestCase):
             ]})
 
         with self.gemini_app(verify_request) as client:
+            self.assertEqual(client.get("/api/status").json(), {"extraction_enabled": True})
             response = client.post("/api/photos", content=self.photo, headers={"Content-Type": "image/png"})
             catalog = client.get("/api/categories").json()
 
@@ -142,8 +152,11 @@ class ExtractionTests(TestCase):
         self.assertEqual(response.json()["extraction"], expected)
         self.assertEqual(len(catalog), 26)
         with closing(sqlite3.connect(self.database_path)) as database:
+            columns = {column[1] for column in database.execute("PRAGMA table_info(receipt_items)")}
+            self.assertIn("normalized_name", columns)
+            self.assertNotIn("name", columns)
             rows = database.execute(
-                """SELECT r.purchase_date, r.purchase_location, i.line_number,
+                """SELECT r.purchase_date, r.purchase_location, i.line_number, i.normalized_name,
                           i.unit_price, i.line_total, i.quantity, i.weight_kg, c.name, s.name
                    FROM receipts AS r
                    JOIN receipt_items AS i ON i.receipt_id = r.id
@@ -154,9 +167,9 @@ class ExtractionTests(TestCase):
             ).fetchall()
             self.assertEqual(database.execute("SELECT COUNT(*) FROM subcategories").fetchone()[0], 152)
         self.assertEqual(rows, [
-            ("2026-11-28", "Supermercado de ejemplo", 1, "0.95", "1.9", 2, None,
+            ("2026-11-28", "Supermercado de ejemplo", 1, "Leche semidesnatada", "0.95", "1.9", 2, None,
              "Huevos, leche y mantequilla", "Leche y bebidas vegetales"),
-            ("2026-11-28", "Supermercado de ejemplo", 2, "1.5", "1.2", None, "0.8",
+            ("2026-11-28", "Supermercado de ejemplo", 2, "Manzana Golden", "1.5", "1.2", None, "0.8",
              "Fruta y verdura", "Fruta"),
         ])
 
@@ -183,8 +196,75 @@ class ExtractionTests(TestCase):
             response = client.post("/api/photos", content=self.photo, headers={"Content-Type": "image/png"})
 
         self.assertEqual(response.status_code, 502)
+        self.assertIn("no pudo validar", response.json()["detail"])
         with closing(sqlite3.connect(self.database_path)) as database:
             self.assertEqual(database.execute("SELECT COUNT(*) FROM receipts").fetchone()[0], 0)
+
+    def test_bad_request_distinguishes_gemini_errors_without_echoing_provider_text(self):
+        private_text = "PRIVATE_PROVIDER_TEXT"
+        cases = [
+            (
+                {"code": 400, "status": "INVALID_ARGUMENT", "details": [{"reason": "API_KEY_INVALID"}]},
+                "rechazó la clave API", "api_key_invalid",
+            ),
+            ({"code": "failed_precondition"}, "configuración del proyecto", "failed_precondition"),
+            ({"code": "invalid_request", "message": f"Unknown keyword in schema: {private_text}"},
+             "esquema de extracción", "response_schema"),
+            ({"code": private_text}, "solicitud de extracción", None),
+        ]
+        for error, detail, reason in cases:
+            with self.subTest(reason=reason):
+                provider_error = {"message": private_text} | error
+
+                def reject_request(request):
+                    return Response(400, json={"error": provider_error})
+
+                with self.gemini_app(reject_request) as client, self.assertLogs("app", level="WARNING") as logs:
+                    response = client.post("/api/photos", content=self.photo, headers={"Content-Type": "image/png"})
+
+                self.assertEqual(response.status_code, 502)
+                self.assertIn(detail, response.json()["detail"])
+                self.assertNotIn(private_text, response.text)
+                self.assertNotIn(private_text, "\n".join(logs.output))
+                if reason:
+                    self.assertIn(reason, "\n".join(logs.output))
+
+    def test_zero_weight_is_rejected_by_local_validation(self):
+        item = self.extracted_ticket["items"][1] | {"weight_kg": 0}
+        with self.gemini_app(lambda request: gemini_response(self.extracted_ticket | {"items": [item]})) as client:
+            response = client.post("/api/photos", content=self.photo, headers={"Content-Type": "image/png"})
+
+        self.assertEqual(response.status_code, 502)
+        self.assertIn("no pudo validar", response.json()["detail"])
+
+    def test_diagnostic_checks_access_and_extracts_a_synthetic_image_without_saving(self):
+        requests = []
+
+        def verify_diagnostic(request):
+            requests.append(request.method)
+            self.assertEqual(request.headers["x-goog-api-key"], "test-key")
+            if request.method == "GET":
+                self.assertEqual(request.url.path, "/v1beta/models/visual-test-model")
+                return Response(200, json={"name": "models/visual-test-model"})
+
+            payload = json.loads(request.content)
+            self.assertEqual(payload["model"], "visual-test-model")
+            image = payload["input"][1]
+            with Image.open(BytesIO(b64decode(image["data"]))) as decoded:
+                self.assertEqual(decoded.size, (320, 480))
+            return Response(400, json={
+                "error": {"code": "invalid_request", "message": "Unsupported request parameter. test-key"},
+            })
+
+        mock_client = partial(AsyncClient, transport=MockTransport(verify_diagnostic))
+        with patch.dict(os.environ, {"SMARTPRINT_GEMINI_EXTRACTION_MODEL": "visual-test-model"}):
+            with patch("ai.gemini.AsyncClient", mock_client), redirect_stdout(StringIO()) as output:
+                self.assertFalse(run(diagnose_gemini("test-key")))
+
+        self.assertEqual(requests, ["GET", "POST"])
+        self.assertIn("Unsupported request parameter.", output.getvalue())
+        self.assertNotIn("test-key", output.getvalue())
+        self.assertFalse(self.database_path.exists())
 
     def test_unknown_subcategory_is_saved_for_review(self):
         """Discard an unrecognized category ID without losing the purchased item."""
@@ -346,6 +426,105 @@ class ExtractionTests(TestCase):
             self.assertEqual(database.execute("SELECT COUNT(*) FROM receipts").fetchone()[0], 0)
             self.assertEqual(database.execute("SELECT COUNT(*) FROM receipt_items").fetchone()[0], 0)
 
+    def test_reads_older_names_and_saves_only_normalized_names(self):
+        initialize_database(self.database_path)
+        ticket = Ticket.model_validate_json(json.dumps(self.ticket), strict=True)
+        older_id = save_receipt(self.database_path, ticket)
+        with closing(sqlite3.connect(self.database_path)) as database, database:
+            database.execute("ALTER TABLE receipt_items ADD COLUMN name TEXT")
+            database.execute(
+                "UPDATE receipt_items SET name = 'LECHE SEMI', normalized_name = NULL "
+                "WHERE receipt_id = ? AND line_number = 1",
+                (older_id,),
+            )
+            database.execute(
+                "UPDATE receipt_items SET name = 'MANZANA GOLDEN' WHERE receipt_id = ? AND line_number = 2",
+                (older_id,),
+            )
+
+        with patch.dict(os.environ, {"SMARTPRINT_AI_PROVIDER": "none"}), TestClient(app) as client:
+            newer_id = save_receipt(self.database_path, ticket)
+            products = client.get("/api/products")
+
+        self.assertEqual(products.status_code, 200)
+        self.assertEqual([item["name"] for item in products.json()], [
+            "Leche semidesnatada", "Manzana Golden", "LECHE SEMI", "Manzana Golden",
+        ])
+        self.assertEqual(products.json()[2]["review_reasons"], [])
+        with closing(sqlite3.connect(self.database_path)) as database:
+            rows = database.execute(
+                "SELECT name, normalized_name FROM receipt_items WHERE receipt_id = ? ORDER BY line_number",
+                (newer_id,),
+            ).fetchall()
+        self.assertEqual(rows, [(None, "Leche semidesnatada"), (None, "Manzana Golden")])
+
+    def test_deletes_purchase_history_and_keeps_catalog(self):
+        ticket = Ticket.model_validate_json(json.dumps(self.ticket), strict=True)
+        with patch.dict(os.environ, {"SMARTPRINT_AI_PROVIDER": "none"}), TestClient(app) as client:
+            save_receipt(self.database_path, ticket)
+            save_receipt(self.database_path, ticket)
+            catalog = client.get("/api/categories").json()
+            self.assertEqual(len(client.get("/api/products").json()), 4)
+
+            self.assertEqual(client.delete("/api/receipts").status_code, 204)
+            self.assertEqual(client.delete("/api/receipts").status_code, 204)
+            self.assertEqual(client.get("/api/products").json(), [])
+            self.assertEqual(client.get("/api/categories").json(), catalog)
+
+        with closing(sqlite3.connect(self.database_path)) as database:
+            self.assertEqual(database.execute("SELECT COUNT(*) FROM receipts").fetchone()[0], 0)
+            self.assertEqual(database.execute("SELECT COUNT(*) FROM subcategories").fetchone()[0], 152)
+
+    def test_deletes_individual_purchase_lines(self):
+        ticket = Ticket.model_validate_json(json.dumps(self.ticket), strict=True)
+        with patch.dict(os.environ, {"SMARTPRINT_AI_PROVIDER": "none"}), TestClient(app) as client:
+            receipt_id = save_receipt(self.database_path, ticket)
+            first, second = client.get("/api/products").json()
+            first_url = f"/api/products/{first['id']}"
+            second_url = f"/api/products/{second['id']}"
+            self.assertEqual(client.delete(first_url).status_code, 204)
+            self.assertEqual(client.get("/api/products").json(), [second])
+            with closing(sqlite3.connect(self.database_path)) as database:
+                self.assertEqual(database.execute("SELECT id FROM receipts").fetchall(), [(receipt_id,)])
+
+            self.assertEqual(client.delete(second_url).status_code, 204)
+            with closing(sqlite3.connect(self.database_path)) as database:
+                self.assertEqual(database.execute("SELECT id FROM receipts").fetchall(), [])
+
+            save_receipt(self.database_path, ticket)
+            self.assertEqual(client.delete(first_url).status_code, 204)
+            self.assertEqual(len(client.get("/api/products").json()), 2)
+
+    def test_migrates_existing_purchase_lines_to_stable_ids(self):
+        initialize_database(self.database_path)
+        ticket = Ticket.model_validate_json(json.dumps(self.ticket), strict=True)
+        save_receipt(self.database_path, ticket)
+        with closing(sqlite3.connect(self.database_path)) as database, database:
+            database.execute("DROP INDEX receipt_items_item_id")
+            database.execute("ALTER TABLE receipt_items DROP COLUMN item_id")
+
+        with patch.dict(os.environ, {"SMARTPRINT_AI_PROVIDER": "none"}), TestClient(app) as client:
+            before_restart = client.get("/api/products").json()
+        self.assertEqual([item["name"] for item in before_restart], ["Leche semidesnatada", "Manzana Golden"])
+        self.assertEqual(len({item["id"] for item in before_restart}), 2)
+        self.assertTrue(all(item["id"] for item in before_restart))
+
+        with patch.dict(os.environ, {"SMARTPRINT_AI_PROVIDER": "none"}), TestClient(app) as client:
+            self.assertEqual(client.get("/api/products").json(), before_restart)
+
+    def test_failed_history_deletion_rolls_back_purchase_lines(self):
+        ticket = Ticket.model_validate_json(json.dumps(self.ticket), strict=True)
+        with patch.dict(os.environ, {"SMARTPRINT_AI_PROVIDER": "none"}), TestClient(app) as client:
+            save_receipt(self.database_path, ticket)
+            with closing(sqlite3.connect(self.database_path)) as database, database:
+                database.execute(
+                    "CREATE TRIGGER reject_receipt_delete BEFORE DELETE ON receipts "
+                    "BEGIN SELECT RAISE(ABORT, 'fixture failure'); END"
+                )
+            response = client.delete("/api/receipts")
+            self.assertEqual(response.status_code, 500)
+            self.assertEqual(len(client.get("/api/products").json()), 2)
+
     def test_lists_saved_products_with_and_without_categories(self):
         """List every stored purchase line even when extraction is disabled."""
         self.ticket["items"][1]["subcategory_id"] = None
@@ -405,6 +584,7 @@ class ExtractionTests(TestCase):
     def test_validation_only_mode_preserves_upload_response(self):
         """Keep the existing metadata contract when extraction is disabled."""
         with patch.dict(os.environ, {"SMARTPRINT_AI_PROVIDER": "none"}), TestClient(app) as client:
+            self.assertEqual(client.get("/api/status").json(), {"extraction_enabled": False})
             response = client.post("/api/photos", content=self.photo, headers={"Content-Type": "image/png"})
 
         self.assertEqual(response.status_code, 200)

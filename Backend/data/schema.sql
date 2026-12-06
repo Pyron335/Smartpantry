@@ -16,9 +16,9 @@ CREATE TABLE IF NOT EXISTS receipts (
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS receipt_items (
+    item_id TEXT NOT NULL,
     receipt_id INTEGER NOT NULL REFERENCES receipts (id),
     line_number INTEGER NOT NULL CHECK (line_number > 0),
-    name TEXT,
     normalized_name TEXT,
     subcategory_id INTEGER REFERENCES subcategories (id),
     quantity INTEGER CHECK (quantity > 0),

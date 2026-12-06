@@ -11,7 +11,7 @@ from ai.processor import ReceiptProcessor
 class ReceiptProcessorTests(IsolatedAsyncioTestCase):
     async def test_merge_discards_ambiguous_mappings_and_preserves_original_data(self):
         milk = ExtractedProduct(
-            name="Leche", normalized_name="Leche", quantity=2, weight_kg=None,
+            normalized_name="Leche", quantity=2, weight_kg=None,
             line_total=Decimal("1.90"),
         )
         extracted = ExtractedReceipt(
@@ -51,7 +51,7 @@ class ReceiptProcessorTests(IsolatedAsyncioTestCase):
             purchase_date=None,
             purchase_location=None,
             items=[ExtractedProduct(
-                name="PROD OFERTA", normalized_name=None, quantity=1, weight_kg=None,
+                normalized_name=None, quantity=1, weight_kg=None,
                 line_total=Decimal("2.00"),
             )],
         )
@@ -61,7 +61,7 @@ class ReceiptProcessorTests(IsolatedAsyncioTestCase):
         result = await ReceiptProcessor(extractor, classifier).process(b"image", "image/jpeg")
 
         classifier.classify.assert_awaited_once_with([
-            {"line_id": 0, "normalized_name": None, "original_name": "PROD OFERTA"}
+            {"line_id": 0, "normalized_name": None}
         ])
         self.assertFalse(result.classification_incomplete)
-        self.assertEqual(result.ticket.items[0].review_reasons, ["missing_subcategory"])
+        self.assertEqual(result.ticket.items[0].review_reasons, ["missing_name", "missing_subcategory"])

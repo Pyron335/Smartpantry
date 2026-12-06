@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>SmartPrint</title>
+    <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+    <link rel="stylesheet" href="/static/styles.css">
+    <link rel="stylesheet" href="/static/scanner/scanner.css">
+    <script type="module" src="/static/upload.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        SmartPrint
+      </div>
+    </header>
+
+    <main class="content">
+      <section class="card" aria-labelledby="page-title">
+        <h1 id="page-title">Escanear un ticket</h1>
+        <p id="extraction-mode" class="scanner-mode" role="status" hidden>
+          Modo de prueba. Puedes escanear y enviar tickets. Gemini está desactivado.
+        </p>
+        <form id="upload-form">
+          <div id="scanner-start">
+            <button type="button" id="open-camera">Abrir cámara</button>
+            <label class="drop-zone" id="drop-zone">
+              <input id="photo" type="file" accept="image/jpeg,image/png,image/webp"
+                     aria-labelledby="picker-label" aria-describedby="format-hint">
+              <span class="picker-label" id="picker-label">Elegir foto de la galería</span>
+              <span class="format-hint" id="format-hint">JPG, PNG o WebP</span>
+            </label>
+          </div>
+          <div id="scanner-camera" hidden>
+            <p class="scanner-hint">Encuadra el ticket entero. Deja margen alrededor de los bordes.</p>
+            <div class="scanner-stage" id="camera-stage" hidden>
+              <video id="camera-video" autoplay muted playsinline aria-label="Vista en directo"></video>
+              <svg class="scanner-outline" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                <polygon id="live-outline"></polygon>
+              </svg>
+            </div>
+            <button type="button" id="capture-photo" disabled>Capturar ticket</button>
+            <button type="button" id="close-camera" class="scanner-secondary">Cerrar cámara</button>
+          </div>
+          <div id="scanner-editor" hidden>
+            <p id="crop-hint" class="scanner-hint">Arrastra las cuatro esquinas. También puedes ajustarlas con las flechas del teclado.</p>
+            <div class="scanner-crop-scroll" tabindex="0" role="region" aria-label="Imagen para ajustar el recorte">
+              <div class="scanner-stage" id="crop-stage">
+                <canvas id="original-image" role="img" aria-label="Imagen original del ticket"></canvas>
+                <svg class="scanner-outline" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                  <polygon id="crop-outline"></polygon>
+                </svg>
+                <button type="button" class="crop-handle" aria-label="Esquina superior izquierda" aria-describedby="crop-hint"></button>
+                <button type="button" class="crop-handle" aria-label="Esquina superior derecha" aria-describedby="crop-hint"></button>
+                <button type="button" class="crop-handle" aria-label="Esquina inferior derecha" aria-describedby="crop-hint"></button>
+                <button type="button" class="crop-handle" aria-label="Esquina inferior izquierda" aria-describedby="crop-hint"></button>
+              </div>
+            </div>
+            <button type="button" id="preview-crop">Previsualizar recorte</button>
+            <button type="button" id="preview-original" class="scanner-secondary">Usar imagen completa</button>
+            <button type="button" id="retake-photo" class="scanner-secondary">Elegir otra imagen</button>
+          </div>
+          <div id="scanner-preview" hidden>
+            <p class="scanner-hint">Revisa que se vean el encabezado, todos los artículos y el total.</p>
+            <div class="scanner-preview-scroll" id="preview-panel" tabindex="0" role="region" aria-label="Vista previa para revisar el ticket">
+              <img id="preview" alt="Vista previa del ticket que se enviará">
+            </div>
+            <button type="submit" id="submit" disabled>Confirmar y procesar ticket</button>
+            <button type="button" id="edit-crop" class="scanner-secondary">Ajustar recorte o usar imagen completa</button>
+          </div>
+          <p id="status" class="status" role="status" aria-live="polite"></p>
+          <a id="saved-products-link" class="saved-products-link" href="#saved-products-title" hidden>
+            Ver productos guardados
+          </a>
+        </form>
+
+        <!-- Show the purchased items returned by the upload API. -->
+        <section id="extraction-result" class="extraction-result" aria-labelledby="result-title" hidden>
+          <h2 id="result-title">Artículos del ticket</h2>
+          <p id="receipt-details"></p>
+          <ul id="extracted-items"></ul>
+        </section>
+
+        <!-- The script clones this template for each purchased item line. -->
+        <template id="extraction-item-template">
+          <li>
+            <h3 data-field="name"></h3>
+            <dl>
+              <dt>Categoría</dt>
+              <dd data-field="subcategory"></dd>
+              <dt>Precio unitario</dt>
+              <dd data-field="unit_price"></dd>
+              <dt>Importe de la línea</dt>
+              <dd data-field="line_total"></dd>
+              <dt>Cantidad comprada</dt>
+              <dd data-field="quantity"></dd>
+            </dl>
+            <p class="product-review" data-field="review_reasons" hidden></p>
+          </li>
+        </template>
+      </section>
+
+      <section class="card saved-products" aria-labelledby="saved-products-title">
+        <h2 id="saved-products-title" tabindex="-1">Productos guardados</h2>
+        <p id="saved-products-status" class="status" role="status">Cargando productos…</p>
+        <div id="saved-product-groups"></div>
+        <button type="button" id="delete-history" class="history-delete-trigger" hidden>Borrar historial</button>
+      </section>
+
+      <template id="saved-product-template">
+        <li class="saved-product">
+          <div class="saved-product-description">
+            <strong data-field="name"></strong>
+            <p data-field="purchase"></p>
+            <p class="product-review" data-field="review_reasons" hidden></p>
+            <button type="button" class="history-delete-trigger product-delete" data-delete-product hidden>Borrar</button>
+          </div>
+          <dl class="saved-product-values">
+            <div>
+              <dt>Cantidad</dt>
+              <dd data-field="quantity"></dd>
+            </div>
+            <div>
+              <dt>Precio unitario</dt>
+              <dd data-field="unit_price"></dd>
+            </div>
+            <div>
+              <dt>Importe</dt>
+              <dd data-field="line_total"></dd>
+            </div>
+          </dl>
+        </li>
+      </template>
+    </main>
+  </body>
+</html>
