@@ -100,21 +100,28 @@ To diagnose a Gemini error while SmartPrint is running, execute `.\.venv\Scripts
 | `SMARTPRINT_AI_PROVIDER` | `gemini` enables extraction. `none` is the default and returns image metadata only. |
 | `GEMINI_API_KEY` | Server-side secret required when Gemini is enabled. |
 | `SMARTPRINT_GEMINI_EXTRACTION_MODEL` | Optional model ID for the image request. It must support images and structured output. Defaults to `gemini-3.1-flash-lite`. |
-| `SMARTPRINT_GEMINI_CLASSIFICATION_MODEL` | Optional model ID for the text request. It must support text and structured output. Defaults to `gemini-3.1-flash-lite`. |
+| `SMARTPRINT_GEMINI_CLASSIFICATION_MODEL` | Optional text model override for `flash-two-calls`. It must support structured output. Defaults to `gemini-3.1-flash-lite`. |
+| `SMARTPRINT_GEMINI_VARIANT` | Optional override for the branch default defined in `Backend/ai/variant.py`. |
 | `SMARTPRINT_GEMINI_MODEL` | Legacy fallback for the extraction model when its new setting is absent. |
 | `SMARTPRINT_DATABASE_PATH` | Optional path to the SQLite file. Defaults to `Backend/data/smartprint.sqlite3`. |
 
-With Gemini enabled, the server uses two independent Interactions API requests with `store=false`.
+With Gemini enabled, the server selects the pipeline defined by the checked-out benchmark branch, unless `SMARTPRINT_GEMINI_VARIANT` overrides it.
 
-1. The visual adapter sends the photo and receives a validated `ExtractedReceipt` with purchase data.
-2. Python assigns zero-based temporary `line_id` values. The text adapter sends each line ID and its normalized product name together with the local category tree.
-3. Python merges the results by ID, preserving the original order and data. A missing, duplicate, or invalid mapping leaves the affected item uncategorized. A provider failure in the text stage leaves all items uncategorized and saves the draft. An explicit `null` indicates an ambiguous or unmatched product and leaves that item pending review.
+| Branch | Pipeline | Receipt processing |
+| --- | --- | --- |
+| `benchmark/flash-single` | `flash-single` | One Gemini 3.1 Flash-Lite interaction reads the image and returns purchase fields and subcategory IDs together. |
+| `benchmark/flash-two-calls` | `flash-two-calls` | Gemini 3.1 Flash-Lite reads the image. A separate Flash-Lite interaction classifies the normalized names. |
+| `benchmark/flash-decision` | `flash-decision` | Gemini 3.1 Flash-Lite reads the image. One Gemini Decision 1 request classifies the normalized names with a choice question per identifiable line. |
 
-The processor skips the text request when the image returns zero items. Each stage has a 30-second limit. The taxonomy is loaded and serialized once per process. Explicit prompt caching is deferred because the Interactions API does not support it, and each receipt uses standalone requests. [Gemini Interactions API overview](https://aistudio.google.com/docs/interactions-overview)
+Interactions use `store=false`. The split pipelines send temporary line IDs and normalized names to their text stage and merge assignments by ID in the original order. They skip the text request for empty receipts. Decision 1 also skips unnamed products. A failed text stage preserves the draft and marks classification incomplete. An explicit `null` leaves a product pending review. Each provider stage has a 30-second limit. [Gemini 3.1 Flash-Lite](https://aistudio.google.com/docs/models/gemini-3.1-flash-lite) · [Gemini Decisions API](https://aistudio.google.com/docs/decisions-api) · [Gemini Interactions API](https://aistudio.google.com/docs/interactions-overview)
 
 To support another provider, implement `ReceiptExtractor.extract` or `ProductClassifier.classify` and inject the adapter into `ReceiptProcessor` in `Backend/ai/__init__.py`. Adapters raise `ReceiptExtractionError` for provider or response failures and `TimeoutError` for timeouts. The upload API uses the same final ticket contract with either adapter.
 
 Use a sample receipt for the first live check. Google handles requests under its API terms. [Interactions data retention](https://aistudio.google.com/docs/interactions-overview#data-storage-retention) · [Gemini data use terms](https://aistudio.google.com/docs/terms)
+
+## Benchmark the receipt pipelines
+
+Use the central runner and dataset in the `benchmarking` branch. It starts this architecture as an isolated service and measures its normal `POST /api/photos` route. Correlated trace endpoints are enabled only by `SMARTPRINT_BENCHMARK_TRACE_DIR`; keep the benchmark services bound to the local interface.
 
 ## Local database
 

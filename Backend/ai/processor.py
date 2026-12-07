@@ -3,7 +3,9 @@
 from asyncio import timeout
 from dataclasses import dataclass
 import logging
+from typing import Protocol
 
+from benchmark_trace import phase
 from catalog import SUBCATEGORY_IDS
 
 from .contracts import (
@@ -28,6 +30,14 @@ class ProcessedReceipt:
     classification_incomplete: bool
 
 
+class ReceiptPipeline(Protocol):
+    """Produce a validated ticket from an image, independent of the call strategy."""
+
+    async def process(self, image: bytes, media_type: str) -> ProcessedReceipt:
+        """Process the image without storing the resulting ticket."""
+        ...
+
+
 class ReceiptProcessor:
     """Coordinate receipt extraction and classification through provider interfaces."""
 
@@ -42,8 +52,9 @@ class ReceiptProcessor:
         Apply a separate timeout to each provider stage. Extraction errors propagate
         to the caller. Classification errors preserve the ticket for review.
         """
-        async with timeout(STAGE_TIMEOUT_SECONDS):
-            receipt = await self._extractor.extract(image, media_type)
+        with phase("extraction"):
+            async with timeout(STAGE_TIMEOUT_SECONDS):
+                receipt = await self._extractor.extract(image, media_type)
 
         products = [
             ClassificationProduct(line_id=line_id, normalized_name=item.normalized_name)
@@ -54,8 +65,9 @@ class ReceiptProcessor:
         classifications: dict[int, int | None] = {}
         if products:
             try:
-                async with timeout(STAGE_TIMEOUT_SECONDS):
-                    proposals = await self._classifier.classify(products)
+                with phase("classification"):
+                    async with timeout(STAGE_TIMEOUT_SECONDS):
+                        proposals = await self._classifier.classify(products)
             except ReceiptExtractionError as error:
                 logger.warning("Receipt classification failed. %s", error)
                 incomplete = True
@@ -78,12 +90,13 @@ class ReceiptProcessor:
                     logger.warning("Receipt classification contained missing or invalid entries.")
                     incomplete = True
 
-        ticket = Ticket(
-            purchase_date=receipt.purchase_date,
-            purchase_location=receipt.purchase_location,
-            items=[
-                ReceiptItem(**item.model_dump(), subcategory_id=classifications.get(line_id))
-                for line_id, item in enumerate(receipt.items)
-            ],
-        )
+        with phase("assemble_ticket"):
+            ticket = Ticket(
+                purchase_date=receipt.purchase_date,
+                purchase_location=receipt.purchase_location,
+                items=[
+                    ReceiptItem(**item.model_dump(), subcategory_id=classifications.get(line_id))
+                    for line_id, item in enumerate(receipt.items)
+                ],
+            )
         return ProcessedReceipt(ticket=ticket, classification_incomplete=incomplete)

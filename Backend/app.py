@@ -5,9 +5,10 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import date
 from io import BytesIO
-from os import getenv
+from os import getenv, getpid
 from pathlib import Path
 from sqlite3 import Error as SQLiteError
+from time import perf_counter_ns
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
@@ -16,9 +17,13 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel, computed_field
 
-from ai import configured_processor
+from ai import DEFAULT_GEMINI_MODEL, configured_processor, gemini_extraction_model
 from ai.contracts import ReceiptExtractionError, ReceiptItem, Ticket
-from ai.processor import ReceiptProcessor
+from ai.decision import DECISION_MODEL, DECISION_PROMPT_HASH
+from ai.gemini import CLASSIFICATION_PROMPT, COMBINED_PROMPT, EXTRACTION_PROMPT
+from ai.processor import ReceiptPipeline
+from ai.variant import DEFAULT_VARIANT
+from benchmark_trace import PROCESS_STARTED_NS, RUNTIME_ID, TRACE_ID, ReceiptTraceMiddleware, fingerprint, phase
 from catalog import CATEGORIES, Category
 from database import (
     DEFAULT_DATABASE_PATH,
@@ -40,6 +45,7 @@ MAX_PHOTO_BYTES = 10_000_000
 MAX_PHOTO_PIXELS = 25_000_000
 PHOTO_FORMATS = {"image/jpeg": "JPEG", "image/png": "PNG", "image/webp": "WEBP"}
 logger = logging.getLogger(__name__)
+TRACE_DIR = getenv("SMARTPRINT_BENCHMARK_TRACE_DIR")
 
 
 @asynccontextmanager
@@ -61,10 +67,47 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         await run_in_threadpool(initialize_database, database_path)
         application.state.database_path = database_path
         application.state.receipt_processor = processor
+        if TRACE_DIR:
+            Path(TRACE_DIR).mkdir(parents=True, exist_ok=True)
+            started = getenv("SMARTPRINT_BENCHMARK_SPAWN_NS", "")
+            application.state.benchmark_startup_ns = perf_counter_ns() - (int(started) if started.isdecimal() else PROCESS_STARTED_NS)
         yield
 
 
 app = FastAPI(title="SmartPrint", lifespan=lifespan)
+if TRACE_DIR:
+    trace_directory = Path(TRACE_DIR).resolve()
+    app.add_middleware(ReceiptTraceMiddleware, directory=trace_directory)
+
+    @app.get("/api/benchmark/meta", include_in_schema=False)
+    def benchmark_metadata(request: Request) -> dict:
+        """Describe the running pipeline without issuing a provider request."""
+        variant = getenv("SMARTPRINT_GEMINI_VARIANT", "").strip() or DEFAULT_VARIANT
+        models = {"image": gemini_extraction_model()}
+        prompts = [COMBINED_PROMPT] if variant == "flash-single" else [EXTRACTION_PROMPT]
+        if variant == "flash-two-calls":
+            models["classification"] = getenv("SMARTPRINT_GEMINI_CLASSIFICATION_MODEL", "").strip() or DEFAULT_GEMINI_MODEL
+            prompts.append(CLASSIFICATION_PROMPT)
+        if variant == "flash-decision":
+            models["classification"] = DECISION_MODEL
+            prompts.append(DECISION_PROMPT_HASH)
+        return {"variant": variant, "models": models, "prompt_sha256": fingerprint(prompts),
+                "catalog_sha256": fingerprint(CATEGORIES), "runtime_id": RUNTIME_ID,
+                "startup_ns": request.app.state.benchmark_startup_ns, "pid": getpid(),
+                "commit": getenv("SMARTPRINT_BENCHMARK_COMMIT"),
+                "provider": getenv("SMARTPRINT_AI_PROVIDER", "none"),
+                "inference": {"stage_timeout_seconds": 30, "temperature": None, "store_interactions": False,
+                              "image_normalization": "browser", "image_compression": "browser"}}
+
+    @app.get("/api/benchmark/traces/{correlation}", include_in_schema=False)
+    def benchmark_trace(correlation: str) -> FileResponse:
+        """Serve a completed timing record addressed by its correlation ID."""
+        if not TRACE_ID.fullmatch(correlation):
+            raise HTTPException(404)
+        path = trace_directory / f"{correlation}.json"
+        if not path.is_file():
+            raise HTTPException(404)
+        return FileResponse(path, media_type="application/json", headers={"Cache-Control": "no-store"})
 # Serve the CSS and JavaScript from the same origin as the page and upload API.
 app.mount("/static", StaticFiles(directory=WEB_DIR / "static"), name="static")
 
@@ -246,23 +289,26 @@ async def upload_photo(request: Request) -> PhotoReceipt:
     # Check each chunk before buffering it to enforce the limit even when the
     # client streams the upload without a Content-Length header.
     photo = bytearray()
-    async for chunk in request.stream():
-        if len(photo) + len(chunk) > MAX_PHOTO_BYTES:
-            raise HTTPException(413, "La foto supera el límite de 10 MB.")
-        photo.extend(chunk)
+    with phase("read_upload"):
+        async for chunk in request.stream():
+            if len(photo) + len(chunk) > MAX_PHOTO_BYTES:
+                raise HTTPException(413, "La foto supera el límite de 10 MB.")
+            photo.extend(chunk)
 
     if not photo:
         raise HTTPException(422, "El archivo está vacío.")
 
     # Decode outside the async event loop so Pillow can run while other requests proceed.
-    width, height = await run_in_threadpool(read_dimensions, photo, media_type)
+    with phase("image_decode_validation"):
+        width, height = await run_in_threadpool(read_dimensions, photo, media_type)
     receipt = PhotoReceipt(media_type=media_type, size_bytes=len(photo), width=width, height=height)
-    processor: ReceiptProcessor | None = request.app.state.receipt_processor
+    processor: ReceiptPipeline | None = request.app.state.receipt_processor
     if processor is None:
         return receipt
 
     try:
-        processed = await processor.process(bytes(photo), media_type)
+        with phase("pipeline"):
+            processed = await processor.process(bytes(photo), media_type)
     except TimeoutError as error:
         raise HTTPException(504, "El análisis del ticket tardó demasiado. Inténtalo de nuevo.") from error
     except ReceiptExtractionError as error:
@@ -275,7 +321,8 @@ async def upload_photo(request: Request) -> PhotoReceipt:
         receipt.classification_incomplete = True
     if ticket.items:
         try:
-            receipt.receipt_id = await run_in_threadpool(save_receipt, request.app.state.database_path, ticket)
+            with phase("persistence"):
+                receipt.receipt_id = await run_in_threadpool(save_receipt, request.app.state.database_path, ticket)
         except SQLiteError as error:
             logger.error("Receipt database write failed (%s).", type(error).__name__)
             raise HTTPException(500, "No se pudo guardar el ticket.") from error

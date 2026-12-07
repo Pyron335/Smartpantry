@@ -18,6 +18,7 @@ from httpx2 import AsyncClient, ConnectError, MockTransport, ReadTimeout, Respon
 from PIL import Image
 
 from ai.contracts import Ticket
+from ai.variant import DEFAULT_VARIANT
 from app import app
 from catalog import CATEGORIES
 from database import initialize_database, save_receipt
@@ -68,6 +69,7 @@ class ExtractionTests(TestCase):
         """Yield the app with Gemini enabled and HTTP handled by ``handler``."""
         settings = {
             "SMARTPRINT_AI_PROVIDER": "gemini",
+            "SMARTPRINT_GEMINI_VARIANT": "flash-two-calls",
             "SMARTPRINT_GEMINI_MODEL": "legacy-extraction-model",
             "SMARTPRINT_GEMINI_EXTRACTION_MODEL": "visual-test-model",
             "SMARTPRINT_GEMINI_CLASSIFICATION_MODEL": "text-test-model",
@@ -172,6 +174,67 @@ class ExtractionTests(TestCase):
             ("2026-11-28", "Supermercado de ejemplo", 2, "Manzana Golden", "1.5", "1.2", None, "0.8",
              "Fruta y verdura", "Fruta"),
         ])
+
+    def test_gemini_variants_use_the_expected_models_and_endpoints(self):
+        """Exercise the normal upload route with each variant and the branch default."""
+        expected = {
+            "flash-single": [("/v1beta/interactions", "visual-test-model")],
+            "flash-two-calls": [("/v1beta/interactions", "visual-test-model"),
+                                ("/v1beta/interactions", "text-test-model")],
+            "flash-decision": [("/v1beta/interactions", "visual-test-model"),
+                               ("/v1beta/decisions", "gemini-decision-1")],
+        }
+
+        for setting in ("", *expected):
+            variant = setting or DEFAULT_VARIANT
+            with self.subTest(setting=setting, variant=variant):
+                calls = []
+
+                def verify_request(request):
+                    payload = json.loads(request.content)
+                    endpoint = request.url.path
+                    calls.append((endpoint, payload["model"]))
+                    if endpoint == "/v1beta/decisions":
+                        self.assertEqual(list(payload["questions"]), ["0", "1"])
+                        choices = payload["questions"]["0"]["criteria"]
+                        self.assertEqual(len(choices), 153)
+                        self.assertIn("72", choices)
+                        self.assertIn("unknown", choices)
+                        self.assertEqual(json.loads(payload["input"])["products"][1]["normalized_name"], "Manzana Golden")
+                        return Response(200, json={"answers": {
+                            "1": {"type": "choice", "choice": "27"},
+                            "0": {"type": "choice", "choice": "72"},
+                        }})
+                    schema = payload["response_format"]["schema"]
+                    if "ReceiptItem" in schema["$defs"]:
+                        self.assertIn("subcategory_id", schema["$defs"]["ReceiptItem"]["required"])
+                        self.assertNotIn("unit_price", schema["$defs"]["ReceiptItem"]["properties"])
+                        return gemini_response(self.ticket)
+                    if "Classification" in schema["$defs"]:
+                        return gemini_response({"classifications": [
+                            {"line_id": 0, "subcategory_id": 72}, {"line_id": 1, "subcategory_id": 27},
+                        ]})
+                    return gemini_response(self.extracted_ticket)
+
+                with self.gemini_app(verify_request, SMARTPRINT_GEMINI_VARIANT=setting) as client:
+                    response = client.post("/api/photos", content=self.photo, headers={"Content-Type": "image/png"})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(calls, expected[variant])
+                self.assertEqual([item["subcategory_id"] for item in response.json()["extraction"]["items"]], [72, 27])
+                self.assertNotIn("classification_incomplete", response.json())
+
+    def test_decision_missing_answer_preserves_partial_classifications(self):
+        """Keep the extracted lines when Decisions omits one of its answers."""
+        def verify_request(request):
+            if request.url.path.endswith("/decisions"):
+                return Response(200, json={"answers": {"1": {"type": "choice", "choice": "27"}}})
+            return gemini_response(self.extracted_ticket)
+
+        with self.gemini_app(verify_request, SMARTPRINT_GEMINI_VARIANT="flash-decision") as client:
+            response = client.post("/api/photos", content=self.photo, headers={"Content-Type": "image/png"})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["classification_incomplete"])
+        self.assertEqual([item["subcategory_id"] for item in response.json()["extraction"]["items"]], [None, 27])
 
     def test_invalid_photo_never_reaches_provider(self):
         """Reject corrupt bytes before the adapter can send them externally."""
