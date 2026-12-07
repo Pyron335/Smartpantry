@@ -24,7 +24,7 @@ python -m venv .venv
 
 On Linux or macOS use `.venv/bin/python`. The checkout must be clean when running managed services. Configure profiles in `config.yaml` or pass `--config` before the CLI command to use another file. The benchmark profile names combine the architecture and provider. Google profile configurations live in `Backend/ai/providers/google/profiles/`, with one YAML file per strategy. The `profile` entry accepts an inline mapping or a YAML path relative to the main configuration file. Each profile declares `strategy`, `image.provider` and `image.model`. Split profiles additionally declare `classification.provider` and `classification.model`. The launcher passes the resolved profile to the service as `SMARTPRINT_AI_PROFILE` and the runner derives the maximum calls from the configured stages.
 
-Only the Google adapter is installed. The configuration accepts Google, OpenAI, Anthropic and xAI identifiers; startup requires an installed adapter for every selected stage and rejects incompatible capabilities. Google uses `GEMINI_API_KEY`. Rates can be keyed by `provider/model`. Existing unqualified Google rates remain supported.
+Google and OpenAI are the installed adapters. Startup validates that every selected stage has an installed adapter with compatible capabilities. Google uses `GEMINI_API_KEY`. Rates can be keyed by `provider/model`. Existing unqualified Google rates remain supported.
 
 ## Import and review data
 
@@ -74,6 +74,21 @@ Use the experiment ID printed by `run` to inspect progress, continue a partial e
 ```
 
 SQLite results go to `storage/benchmark.sqlite3`. Central traces and outcomes are committed incrementally per attempt. Service logs, purchase drafts, and temporary trace files live in `storage/services/`. The private dataset and storage directories are ignored by Git. Exports can contain receipt data and should stay in a private location.
+
+## Run the OpenAI profiles
+
+`config.openai.yaml` selects `Llm-One-Call-openai`, `Llm-Two-Calls-openai` and `Llm-Decision-Call-openai` on ports 8121–8123 and writes their results to `storage/benchmark-openai.sqlite3`. Their profile YAML files are in `Backend/ai/providers/openai/profiles/`. Google remains the default when you omit `--config`.
+
+Set `OPENAI_API_KEY` in the service terminal. The `plan` command reads the benchmark configuration and the dataset locally. `serve` starts FastAPI and `run` sends the images for live processing. Normalized token usage is saved. The rate card currently omits OpenAI pricing, so the cost estimate is unavailable for its calls.
+
+```powershell
+.\.venv\Scripts\python.exe -m benchmarks --config config.openai.yaml plan --architectures all --limit 1
+.\.venv\Scripts\python.exe -m benchmarks --config config.openai.yaml serve --architectures all
+# In a separate terminal, from the same directory:
+.\.venv\Scripts\python.exe -m benchmarks --config config.openai.yaml run --architectures all --limit 1
+```
+
+Decisions supports up to 400 named product lines per request. Above the limit, the pipeline keeps the visual extraction and marks classification incomplete. The Responses profiles use strict Structured Outputs and `store: false`. [Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs) · [Decisions request limits](https://developers.openai.com/api/reference/resources/decisions/methods/create)
 
 ## Interpret results
 

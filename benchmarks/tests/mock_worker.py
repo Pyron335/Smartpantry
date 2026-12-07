@@ -1,4 +1,4 @@
-"""Start the real architecture with an in-process mock for Google's API only."""
+"""Start the real architecture with in-process mocks for Google and OpenAI."""
 
 from functools import partial
 import json
@@ -10,6 +10,7 @@ import uvicorn
 
 sys.path.insert(0, str(Path.cwd() / "Backend"))
 from ai.providers.google import gemini
+from ai.providers.openai import client as openai_client
 
 
 def provider(request):
@@ -35,5 +36,38 @@ def provider(request):
                                          "total_cached_tokens": 0, "total_thought_tokens": 5}})
 
 
+def openai_provider(request):
+    """Simulate the documented Responses and Decisions wire formats."""
+    assert request.headers["authorization"] == "Bearer mock-openai-only"
+    payload = json.loads(request.content)
+    usage = {"input_tokens": 640, "output_tokens": 0, "input_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0},
+             "output_tokens_details": {"reasoning_tokens": 0}}
+    if request.url.path == "/v1/decisions":
+        assert payload["model"] == "gpt-6-luna"
+        assert isinstance(payload["input"], str) and payload["questions"][0]["type"] == "choice"
+        assert {"value": "72", "description": "Huevos, leche y mantequilla / Leche y bebidas vegetales"} in payload["questions"][0]["choices"]
+        answers = [{"type": "choice", "name": item["name"], "choice": "72"} for item in payload["questions"]]
+        return Response(200, json={"answers": answers, "model": payload["model"], "usage": usage})
+
+    assert request.url.path == "/v1/responses" and payload["store"] is False
+    schema = payload["text"]["format"]["schema"]
+    if "classifications" in schema["properties"]:
+        assert isinstance(payload["input"], str)
+        output = {"classifications": [{"line_id": 0, "subcategory_id": 72}]}
+    else:
+        content = payload["input"][0]["content"]
+        assert sum(part["type"] == "input_image" for part in content) == 1
+        item = {"normalized_name": "Leche", "quantity": 1, "weight_kg": None, "line_total": 1.10}
+        if "ReceiptItem" in schema["$defs"]:
+            item["subcategory_id"] = 72
+        output = {"purchase_date": "2026-12-01", "purchase_location": "Mercado de prueba", "items": [item]}
+    usage["output_tokens"] = 40
+    return Response(200, json={"status": "completed", "model": payload["model"], "usage": usage, "output": [
+        {"type": "message", "role": "assistant", "status": "completed",
+         "content": [{"type": "output_text", "text": json.dumps(output)}]},
+    ]})
+
+
 gemini.AsyncClient = partial(AsyncClient, transport=MockTransport(provider))
+openai_client.AsyncClient = partial(AsyncClient, transport=MockTransport(openai_provider))
 uvicorn.run("app:app", host="127.0.0.1", port=int(sys.argv[1]), log_level="warning")

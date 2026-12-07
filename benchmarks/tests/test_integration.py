@@ -35,10 +35,11 @@ def free_port():
         return sock.getsockname()[1]
 
 
-@pytest.fixture
-def workspace(tmp_path):
+@pytest.fixture(params=["google", "openai"])
+def workspace(tmp_path, request):
     """Start all three real services with private databases and a mocked provider."""
-    config = Config.load(ROOT / "config.yaml")
+    config_name = "config.yaml" if request.param == "google" else "config.openai.yaml"
+    config = Config.load(ROOT / config_name)
     if not all(spec.worktree.is_dir() for spec in config.architectures.values()):
         pytest.skip("Integration requires the configured instrumented Git checkout.")
     config.database = tmp_path / "smoke.sqlite3"
@@ -56,7 +57,7 @@ def workspace(tmp_path):
             port = free_port()
             spec.base_url = HttpUrl(f"http://127.0.0.1:{port}")
             child_env = service_environment(spec, environ)
-            child_env.update(GEMINI_API_KEY="mock-provider-only",
+            child_env.update(GEMINI_API_KEY="mock-provider-only", OPENAI_API_KEY="mock-openai-only",
                              SMARTPRINT_DATABASE_PATH=str(tmp_path / f"{name}-drafts.sqlite3"),
                              SMARTPRINT_BENCHMARK_TRACE_DIR=str(tmp_path / name),
                              SMARTPRINT_BENCHMARK_COMMIT=git_version(spec.worktree, spec.branch),
@@ -78,7 +79,7 @@ def workspace(tmp_path):
                 sleep(.05)
             else:
                 pytest.fail(f"Service {name} did not start: {logfile.read_text(encoding='utf-8')}")
-        yield config
+        yield config, request.param
 
 
 def settings(config, mode="latency", concurrency=1):
@@ -89,7 +90,7 @@ def settings(config, mode="latency", concurrency=1):
 
 
 def test_http_pipeline_traces_resume_load_and_dashboard(workspace, monkeypatch):
-    config = workspace
+    config, provider = workspace
     import benchmarks.runner as runner
     original = runner.perform_trial
 
@@ -108,13 +109,16 @@ def test_http_pipeline_traces_resume_load_and_dashboard(workspace, monkeypatch):
         assert len(store.all_attempts("mock-latency")) == 6
         calls = store.provider_calls("mock-latency")
         assert len(calls) == 10
-        assert {row["provider"] for row in calls} == {"google"}
+        assert {row["provider"] for row in calls} == {provider}
         recorded = {row["architecture"]: json.loads(row["version_json"])["profile"]
                     for row in store.result_rows("mock-latency")}
         assert recorded == {name: spec.profile.model_dump(mode="json") for name, spec in config.architectures.items()}
-        assert {row["architecture"] for row in calls if row["endpoint"] == "decisions"} == {"Llm-Decision-Call-google"}
+        assert {row["architecture"] for row in calls if row["endpoint"] == "decisions"} == {f"Llm-Decision-Call-{provider}"}
         assert sum(row["input_kind"] == "image" for row in calls) == 6
-        assert all(row["usd"] is not None for row in calls)
+        assert all((row["usd"] is not None) == (provider == "google") for row in calls)
+        if provider == "openai":
+            assert {row["endpoint"] for row in calls} == {"responses", "decisions"}
+            assert all(row["input_tokens"] == 640 and row["cached_tokens"] == 0 for row in calls)
         assert all(row["http_status"] == 200 for row in calls)
         assert reevaluate(store, "mock-latency") == 6
         summary = summarize(store, "mock-latency")

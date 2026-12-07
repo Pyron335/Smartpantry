@@ -12,9 +12,10 @@ from .processor import CombinedReceiptProcessor, ReceiptPipeline, ReceiptProcess
 from .provider import Provider
 from .providers.google import GoogleProvider
 from .providers.google.config import legacy_google_profile
+from .providers.openai import OpenAIProvider
 
 
-PROVIDERS: Mapping[ProviderName, Provider] = {"google": GoogleProvider()}
+PROVIDERS: Mapping[ProviderName, Provider] = {"google": GoogleProvider(), "openai": OpenAIProvider()}
 
 
 @dataclass(frozen=True)

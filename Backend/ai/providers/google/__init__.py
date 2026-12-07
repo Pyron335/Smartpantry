@@ -7,11 +7,9 @@ from httpx2 import AsyncClient
 
 from ai_settings import Stage
 
+from ...prompts import CLASSIFICATION_PROMPT, COMBINED_PROMPT, EXTRACTION_PROMPT
 from .decision import DECISION_MODEL, DECISION_PROMPT_HASH, GeminiDecisionClassifier
 from .gemini import (
-    CLASSIFICATION_PROMPT,
-    COMBINED_PROMPT,
-    EXTRACTION_PROMPT,
     GeminiCombinedExtractor,
     GeminiProductClassifier,
     GeminiReceiptExtractor,

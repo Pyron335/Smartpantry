@@ -1,0 +1,25 @@
+architectures:
+  Llm-One-Call-openai:
+    branch: integration/provider-decoupling
+    worktree: .
+    base_url: http://127.0.0.1:8121
+    profile: Backend/ai/providers/openai/profiles/llm-one-call.yaml
+  Llm-Two-Calls-openai:
+    branch: integration/provider-decoupling
+    worktree: .
+    base_url: http://127.0.0.1:8122
+    profile: Backend/ai/providers/openai/profiles/llm-two-calls.yaml
+  Llm-Decision-Call-openai:
+    branch: integration/provider-decoupling
+    worktree: .
+    base_url: http://127.0.0.1:8123
+    profile: Backend/ai/providers/openai/profiles/llm-decision-call.yaml
+dataset: datasets/local/manifest.json
+database: storage/benchmark-openai.sqlite3
+pricing: prices.yaml
+timeout_seconds: 70
+trace_timeout_seconds: 2
+retries: 0
+retry_backoff_seconds: 1
+concurrency_levels: [1, 5, 10, 25, 50]
+name_similarity: 88

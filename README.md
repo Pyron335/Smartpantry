@@ -121,9 +121,22 @@ $env:SMARTPRINT_AI_PROFILE = '{"strategy":"split_structured","image":{"provider"
 
 Interactions use `store=false`. The split pipelines send temporary line IDs and normalized names to their text stage and merge assignments by ID in the original order. They skip the text request for empty receipts. Decision 1 also skips unnamed products. A failed text stage preserves the draft and marks classification incomplete. An explicit `null` leaves a product pending review. Each provider stage has a 30-second limit. [Gemini 3.1 Flash-Lite](https://aistudio.google.com/docs/models/gemini-3.1-flash-lite) · [Gemini Decisions API](https://aistudio.google.com/docs/decisions-api) · [Gemini Interactions API](https://aistudio.google.com/docs/interactions-overview)
 
-Provider adapters implement the capabilities in `Backend/ai/provider.py`. Their implementations and provider-specific configuration are grouped in `Backend/ai/providers/` and registered in `Backend/ai/__init__.py`. The Google benchmark profiles live in `Backend/ai/providers/google/profiles/`. The processor composes the adapters and owns timeouts, line merging and partial classification behavior. Each configured provider opens one session per application process. Google is the only implemented provider in this branch.
+Provider adapters implement the capabilities in `Backend/ai/provider.py`. Their implementations and provider-specific configuration are grouped in `Backend/ai/providers/` and registered in `Backend/ai/__init__.py`. The Google benchmark profiles live in `Backend/ai/providers/google/profiles/`. The processor composes the adapters and owns timeouts, line merging and partial classification behavior. Each configured provider opens one session per application process. The installed adapters are Google and OpenAI.
 
 Use a sample receipt for the first live check. Google handles requests under its API terms. [Interactions data retention](https://aistudio.google.com/docs/interactions-overview#data-storage-retention) · [Gemini data use terms](https://aistudio.google.com/docs/terms)
+
+## OpenAI
+
+Set `OPENAI_API_KEY` in the server process and select an OpenAI profile with `SMARTPRINT_AI_PROFILE`. The profile's model IDs are configurable. The supplied benchmarks use `gpt-5.4-mini-2026-03-17` for image extraction and structured classification through Responses. The choice profile uses `gpt-6-luna` through the native Decisions endpoint. The application preserves valid categories when a Decisions question is refused. The OpenAI benchmark config is `config.openai.yaml`. [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create) · [Decisions API](https://developers.openai.com/api/docs/guides/decisions)
+
+For a local test with your API key, set it in the server environment and select the combined profile.
+
+```powershell
+$openaiSecret = Read-Host 'OpenAI API key' -AsSecureString
+$env:OPENAI_API_KEY = [System.Net.NetworkCredential]::new('', $openaiSecret).Password
+$env:SMARTPRINT_AI_PROFILE = '{"strategy":"combined","image":{"provider":"openai","model":"gpt-5.4-mini-2026-03-17"}}'
+.\.venv\Scripts\python.exe -m uvicorn --app-dir Backend app:app --host 127.0.0.1 --port 8000
+```
 
 ## Benchmark the receipt pipelines
 
