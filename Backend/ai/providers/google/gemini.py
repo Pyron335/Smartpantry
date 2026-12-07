@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from benchmark_trace import fingerprint, image_input, phase, provider_post
 from catalog import CATEGORIES
 
-from .contracts import (
+from ...contracts import (
     Classification,
     ClassificationBatch,
     ClassificationProduct,

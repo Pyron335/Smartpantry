@@ -8,7 +8,7 @@ from httpx2 import AsyncClient, HTTPStatusError, RequestError, TimeoutException
 from benchmark_trace import fingerprint, phase, provider_post
 from catalog import CATEGORIES
 
-from .contracts import Classification, ClassificationProduct, ReceiptExtractionError
+from ...contracts import Classification, ClassificationProduct, ReceiptExtractionError
 from .gemini import _http_extraction_error, record_google_usage
 
 

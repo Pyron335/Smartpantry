@@ -112,7 +112,7 @@ def test_http_pipeline_traces_resume_load_and_dashboard(workspace, monkeypatch):
         recorded = {row["architecture"]: json.loads(row["version_json"])["profile"]
                     for row in store.result_rows("mock-latency")}
         assert recorded == {name: spec.profile.model_dump(mode="json") for name, spec in config.architectures.items()}
-        assert {row["architecture"] for row in calls if row["endpoint"] == "decisions"} == {"flash-decision"}
+        assert {row["architecture"] for row in calls if row["endpoint"] == "decisions"} == {"Llm-Decision-Call-google"}
         assert sum(row["input_kind"] == "image" for row in calls) == 6
         assert all(row["usd"] is not None for row in calls)
         assert all(row["http_status"] == 200 for row in calls)

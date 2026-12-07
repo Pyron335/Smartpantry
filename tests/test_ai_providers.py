@@ -7,7 +7,7 @@ import pytest
 
 from ai import configured_profile, open_runtime
 from ai.contracts import Classification, ExtractedReceipt, Ticket
-from ai.google import GoogleProvider
+from ai.providers.google import GoogleProvider
 from ai_settings import AIProfile, ModelBinding
 
 

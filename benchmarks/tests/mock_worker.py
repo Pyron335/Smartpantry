@@ -9,7 +9,7 @@ from httpx2 import AsyncClient, MockTransport, Response
 import uvicorn
 
 sys.path.insert(0, str(Path.cwd() / "Backend"))
-from ai import gemini
+from ai.providers.google import gemini
 
 
 def provider(request):

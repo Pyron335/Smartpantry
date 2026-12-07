@@ -2,9 +2,11 @@
 
 from pathlib import Path
 
+import pytest
+
 from Backend.ai_settings import AIProfile
 from benchmarks.adapters import validate_provider_trace
-from benchmarks.contracts import Architecture
+from benchmarks.contracts import Architecture, Config
 from benchmarks.cost import calculate, estimate
 from benchmarks.runner import pricing_at
 from benchmarks.services import service_environment
@@ -37,3 +39,22 @@ def test_profile_drives_launch_validation_and_cost_budget(tmp_path):
     usage = {"total_input_tokens": 1000, "total_cached_tokens": 0, "total_output_tokens": 0, "total_thought_tokens": 0}
     assert calculate(profile.image.model, usage, pricing, "google") is not None
     assert calculate(profile.image.model, usage, pricing, "xai") is None
+
+
+def test_google_profiles_load_relative_to_config(tmp_path, monkeypatch):
+    config_path = Path(__file__).resolve().parents[2] / "config.yaml"
+    monkeypatch.chdir(tmp_path)
+
+    config = Config.load(config_path)
+    assert {name: spec.profile.strategy for name, spec in config.architectures.items()} == {
+        "Llm-One-Call-google": "combined",
+        "Llm-Two-Calls-google": "split_structured",
+        "Llm-Decision-Call-google": "split_choice",
+    }
+    assert config.architectures["Llm-Two-Calls-google"].call_budget() == {"google/gemini-3.1-flash-lite": 2}
+    assert config.architectures["Llm-Decision-Call-google"].profile.classification.model == "gemini-decision-1"
+
+    copied = tmp_path / "config.yaml"
+    copied.write_bytes(config_path.read_bytes())
+    with pytest.raises(ValueError, match="Cannot load profile 'Llm-One-Call-google'.*llm-one-call.yaml"):
+        Config.load(copied)

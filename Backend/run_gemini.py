@@ -11,9 +11,9 @@ from httpx2 import HTTPStatusError, RequestError
 from PIL import Image
 import uvicorn
 
-from ai.google import gemini_extraction_model
 from ai.contracts import ReceiptExtractionError
-from ai.gemini import GeminiReceiptExtractor, open_gemini_client
+from ai.providers.google.config import gemini_extraction_model
+from ai.providers.google.gemini import GeminiReceiptExtractor, open_gemini_client
 
 
 def _show_upstream_error(error: HTTPStatusError, api_key: str) -> None:

@@ -18,7 +18,7 @@ from httpx2 import AsyncClient, ConnectError, MockTransport, ReadTimeout, Respon
 from PIL import Image
 
 from ai.contracts import Ticket
-from ai.variant import DEFAULT_VARIANT
+from ai.providers.google.config import DEFAULT_VARIANT
 from app import app
 from catalog import CATEGORIES
 from database import initialize_database, save_receipt
@@ -77,7 +77,7 @@ class ExtractionTests(TestCase):
         }
         settings.update(overrides)
         mock_client = partial(AsyncClient, transport=MockTransport(handler))
-        with patch.dict(os.environ, settings), patch("ai.gemini.AsyncClient", mock_client):
+        with patch.dict(os.environ, settings), patch("ai.providers.google.gemini.AsyncClient", mock_client):
             with TestClient(app) as client:
                 yield client
 
@@ -321,7 +321,7 @@ class ExtractionTests(TestCase):
 
         mock_client = partial(AsyncClient, transport=MockTransport(verify_diagnostic))
         with patch.dict(os.environ, {"SMARTPRINT_GEMINI_EXTRACTION_MODEL": "visual-test-model"}):
-            with patch("ai.gemini.AsyncClient", mock_client), redirect_stdout(StringIO()) as output:
+            with patch("ai.providers.google.gemini.AsyncClient", mock_client), redirect_stdout(StringIO()) as output:
                 self.assertFalse(run(diagnose_gemini("test-key")))
 
         self.assertEqual(requests, ["GET", "POST"])

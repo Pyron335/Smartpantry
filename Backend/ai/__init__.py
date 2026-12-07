@@ -8,9 +8,10 @@ from os import getenv
 from ai_settings import AIProfile, ProviderName
 from benchmark_trace import fingerprint
 
-from .google import GoogleProvider, legacy_google_profile
 from .processor import CombinedReceiptProcessor, ReceiptPipeline, ReceiptProcessor, STAGE_TIMEOUT_SECONDS
 from .provider import Provider
+from .providers.google import GoogleProvider
+from .providers.google.config import legacy_google_profile
 
 
 PROVIDERS: Mapping[ProviderName, Provider] = {"google": GoogleProvider()}

@@ -4,9 +4,9 @@ The integration worktree runs all three profiles from one application checkout. 
 
 | Profile | Strategy | Port | Google model bindings |
 | --- | --- | --- | --- |
-| `flash-single` | `combined` | 8111 | Flash-Lite for the combined image request |
-| `flash-two-calls` | `split_structured` | 8112 | Flash-Lite for image extraction and Flash-Lite for structured text classification |
-| `flash-decision` | `split_choice` | 8113 | Flash-Lite for image extraction and Decision 1 for text classification |
+| `Llm-One-Call-google` | `combined` | 8111 | Flash-Lite for the combined image request |
+| `Llm-Two-Calls-google` | `split_structured` | 8112 | Flash-Lite for image extraction and Flash-Lite for structured text classification |
+| `Llm-Decision-Call-google` | `split_choice` | 8113 | Flash-Lite for image extraction and Decision 1 for text classification |
 
 The runner sends raw image bytes to `POST /api/photos` and checks the correlated image hash. It also checks the configured strategy, provider and model for each stage against startup metadata and provider traces. Reviewed annotations are used after the HTTP response. Snapshots retain the checkout commit, stage bindings, prompt hashes, catalog, dataset and prices.
 
@@ -22,7 +22,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-On Linux or macOS use `.venv/bin/python`. The checkout must be clean when running managed services. Configure profiles in `config.yaml` or pass `--config` before the CLI command to use another file. Each profile declares `strategy`, `image.provider` and `image.model`. Split profiles additionally declare `classification.provider` and `classification.model`. The launcher passes the profile to the service as `SMARTPRINT_AI_PROFILE` and the runner derives the maximum calls from the configured stages.
+On Linux or macOS use `.venv/bin/python`. The checkout must be clean when running managed services. Configure profiles in `config.yaml` or pass `--config` before the CLI command to use another file. The benchmark profile names combine the architecture and provider. Google profile configurations live in `Backend/ai/providers/google/profiles/`, with one YAML file per strategy. The `profile` entry accepts an inline mapping or a YAML path relative to the main configuration file. Each profile declares `strategy`, `image.provider` and `image.model`. Split profiles additionally declare `classification.provider` and `classification.model`. The launcher passes the resolved profile to the service as `SMARTPRINT_AI_PROFILE` and the runner derives the maximum calls from the configured stages.
 
 Only the Google adapter is installed. The configuration accepts Google, OpenAI, Anthropic and xAI identifiers; startup requires an installed adapter for every selected stage and rejects incompatible capabilities. Google uses `GEMINI_API_KEY`. Rates can be keyed by `provider/model`. Existing unqualified Google rates remain supported.
 
@@ -60,7 +60,7 @@ Set-Location (Join-Path $env:USERPROFILE 'SmartPrint-lab\provider-decoupling')
 .\.venv\Scripts\python.exe -m benchmarks run --architectures all --mode load --concurrency 10 --repetitions 5
 ```
 
-Use `--tickets ID1 ID2`, `--split test`, or `--limit 1` for a subset. The load levels are 1, 5, 10, 25 and 50. To reach the selected level, provide at least that many trials per architecture. No architectures share a load window. Sequential latency runs shuffle the architecture order separately for each ticket and repetition with the recorded seed. Trace reads happen outside the measured HTTP upload time.
+Use `--architectures Llm-One-Call-google` to select a profile. Use `--tickets ID1 ID2`, `--split test`, or `--limit 1` to select tickets. The load levels are 1, 5, 10, 25 and 50. To reach the selected level, provide at least that many trials per architecture. No architectures share a load window. Sequential latency runs shuffle the architecture order separately for each ticket and repetition with the recorded seed. Trace reads happen outside the measured HTTP upload time.
 
 Use the experiment ID printed by `run` to inspect progress, continue a partial experiment, recompute scores, or export. Retry limits apply per run. Previous attempts, including interrupted requests with unknown upstream outcomes, remain in the database. A resumed experiment skips completed runs and will reject changed inputs, commits, settings, or prices. A process killed during an upstream request may already have incurred a provider charge. Local result deduplication does not guarantee exactly-once billing.
 

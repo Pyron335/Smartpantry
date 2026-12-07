@@ -67,8 +67,20 @@ class Config(BaseModel):
 
     @classmethod
     def load(cls, path: Path) -> 'Config':
-        """Resolve all local paths relative to the selected configuration file."""
-        config = cls.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+        """Load profiles and resolve local paths relative to the configuration file."""
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        architectures = data.get("architectures") if isinstance(data, dict) else None
+        if isinstance(architectures, dict):
+            for name, spec in architectures.items():
+                reference = spec.get("profile") if isinstance(spec, dict) else None
+                if isinstance(reference, str):
+                    profile_path = (path.parent / reference).resolve()
+                    try:
+                        profile = yaml.safe_load(profile_path.read_text(encoding="utf-8"))
+                        spec["profile"] = AIProfile.model_validate(profile)
+                    except (OSError, ValueError, yaml.YAMLError) as error:
+                        raise ValueError(f"Cannot load profile {name!r} from {profile_path}: {error}") from error
+        config = cls.model_validate(data)
         for field in ("database", "dataset", "pricing"):
             setattr(config, field, (path.parent / getattr(config, field)).resolve())
         for architecture in config.architectures.values():
