@@ -66,13 +66,9 @@ def pick_evaluations(experiments, chosen, evaluations):
             available = sorted([replay for replay in evaluations if applicable(experiments[exp], replay)],
                                key=lambda replay: (replay["provenance"]["ground_truth_review_status"] == "verified",
                                                    replay["created_at"]), reverse=True)
-            selected_id = st.selectbox(f"Evaluación · {exp}", range(len(available) + 1),
-                                       format_func=lambda i: (
-                                           "Evaluación original" if i == len(available) else
-                                           f"{Path(available[i]['path']).parent.name}"
-                                           f" · {available[i]['id']}"
-                                       ), key=f"evaluation:{exp}")
-            selected[exp] = available[selected_id] if selected_id < len(available) else None
+            labels = {f"{Path(item['path']).parent.name} · {item['id']}": item for item in available}
+            selected_id = st.selectbox(f"Evaluación · {exp}", [*labels, "Evaluación original"], key=f"evaluation:{exp}")
+            selected[exp] = labels.get(selected_id)
     return selected
 
 

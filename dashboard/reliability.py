@@ -19,6 +19,7 @@ def defects(rows):
                       if span["name"] == "json_validation"]
         statuses = [a["http_status"] for a in attempts if a["http_status"] is not None]
         provider_statuses = [call["http_status"] for call in calls if call["http_status"] is not None]
+        provider_retries = [call["retries"] for call in calls if call["retries"] is not None]
 
         def flag_fraction(records, key, *, conditional=None):
             relevant = [row[key] for row in records if row.get(key) is not None and
@@ -43,6 +44,8 @@ def defects(rows):
             "Errores HTTP del backend": (sum(code >= 400 for code in statuses), len(statuses)),
             "Errores HTTP del proveedor": (sum(code >= 400 for code in provider_statuses), len(provider_statuses)),
             "Timeout HTTP": (sum(a["status"] == "timeout" for a in attempts), len(attempts)),
+            "Timeout del proveedor": (sum("timeout" in (c["error"] or "").lower() for c in calls), len(calls)),
+            "Llamadas al proveedor con reintentos registrados": (sum(n > 0 for n in provider_retries), len(provider_retries)),
             "Ejecuciones con reintentos HTTP": (sum(any(a["number"] > 1 for a in r["attempts"]) for r in group), len(group)),
             "Intentos con JSON HTTP inválido": flag_fraction(attempts, "http_json_valid"),
             "Esquema HTTP inválido": flag_fraction(attempts, "http_schema_valid", conditional="http_json_valid"),
@@ -98,13 +101,15 @@ def reliability(rows, stats, visual, ctx):
     elif view == "Carga y concurrencia":
         samples = []
         entire = group_by(ctx["scope"], "series")
-        for series, group in group_by([row for row in rows if row["mode"] == "load"], "series").items():
+        load_rows = [row for row in rows if row["mode"] == "load"
+                     and ctx["experiments"][row["experiment"]]["status"] == "complete"]
+        for series, group in group_by(load_rows, "series").items():
             durations = distribution(milliseconds(row["latency_ns"]) for row in group
                                      if not ctx["successful"] or row["status"] == "ok")
             samples.append(dict(series=series, concurrency=group[0]["concurrency"], p50=durations["p50"],
                                 n=durations["samples"], **observed_throughput(group, entire[series])))
         if not samples:
-            st.info("Selecciona experimentos de carga para estudiar concurrencia y throughput.")
+            st.info("Selecciona experimentos de carga finalizados para estudiar concurrencia y throughput.")
             return
         st.caption("El throughput usa ventanas monotónicas de lotes seleccionados íntegramente. "
                    "La latencia P50 conserva el filtro global de éxito.")

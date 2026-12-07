@@ -358,12 +358,14 @@ def cost_components(call, rate_card):
     if rate is None:
         return None
     cached = call["cached_tokens"] if rate.cached_input is not None else 0
-    income = call["input_tokens"]
-    if income is None or cached is None or not 0 <= cached <= income:
+    input_count = call["input_tokens"]
+    output_count = call["output_tokens"]
+    reasoning_count = call["reasoning_tokens"]
+    if (input_count is None or cached is None or not 0 <= cached <= input_count
+            or (rate.output and output_count is None) or (rate.reasoning and reasoning_count is None)):
         return None
-    components = {"Entrada": (income - cached) * rate.input, "Caché": cached * (rate.cached_input or 0),
-                  "Salida": (call["output_tokens"] or 0) * rate.output,
-                  "Razonamiento": (call["reasoning_tokens"] or 0) * rate.reasoning}
+    components = {"Entrada": (input_count - cached) * rate.input, "Caché": cached * (rate.cached_input or 0),
+                  "Salida": (output_count or 0) * rate.output, "Razonamiento": (reasoning_count or 0) * rate.reasoning}
     amounts = {key: float(value / MILLION) for key, value in components.items()}
     return amounts if abs(sum(amounts.values()) - call["usd"]) < 1e-10 else None
 
