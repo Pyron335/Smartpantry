@@ -59,6 +59,20 @@ def defects(rows):
                    "denominator": total, "rate": ratio(found, total)}
 
 
+def http_status_rows(rows):
+    """Report known HTTP codes separately for the backend and each observed provider."""
+    for series, group in group_by(rows, "series").items():
+        back = [attempt for row in group for attempt in row["attempts"]]
+        upstream = group_by([call for row in group for call in row["calls"]], "provider")
+        datasets = [("Backend", "", back), *(("Proveedor", provider, calls) for provider, calls in upstream.items())]
+        for layer, provider, attempts in datasets:
+            observed = Counter(attempt["http_status"] for attempt in attempts if attempt["http_status"] is not None)
+            known = sum(observed.values())
+            for code, count in sorted(observed.items()):
+                yield dict(series=series, layer=layer, provider=provider, code=code, count=count, n=known,
+                           attempts=len(attempts), metric=f"{layer} · {provider + ' · ' if provider else ''}HTTP {code}")
+
+
 def reliability(rows, stats, visual, ctx):
     view = st.radio("Vista de fiabilidad", ["Resultados y validación", "Evolución de errores", "Carga y concurrencia", "Consistencia"],
                     horizontal=True, key="reliability-view")
@@ -66,6 +80,21 @@ def reliability(rows, stats, visual, ctx):
         rates = list(defects(rows))
         visual.bars([r for r in rates if r["metric"] == "Éxitos finales"],
                     "metric", "rate", "reliability-success", "Tasa de éxito final", y_format=".0%")
+        codes = list(http_status_rows(rows))
+        rejected = Counter()
+        for code in codes:
+            if code["layer"] == "Proveedor" and code["code"] == 401:
+                rejected[code["provider"]] += code["count"]
+        if rejected:
+            providers = ", ".join(f"{name} {count}" for name, count in sorted(rejected.items()))
+            st.warning(f"Los proveedores devolvieron HTTP 401 en {sum(rejected.values())} llamadas ({providers}). "
+                       "Consulta el código del backend en la tabla de respuestas.")
+        if codes:
+            errors = [record for record in codes if record["code"] >= 400]
+            if errors:
+                visual.bars(errors, "metric", "count", "reliability-http-codes",
+                            "Códigos HTTP de error por capa", y_title="Respuestas")
+            table(codes, "CSV · códigos HTTP de backend y proveedor", "reliability-http-codes-csv")
         failures = [r for r in rates if r["metric"] != "Éxitos finales"]
         with_data = sorted({r["metric"] for r in failures if r["denominator"]})
         if with_data:

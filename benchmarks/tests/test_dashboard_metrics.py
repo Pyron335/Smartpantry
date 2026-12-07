@@ -2,6 +2,7 @@
 
 from math import isclose
 
+from dashboard.reliability import http_status_rows
 from dashboard.stats import frontier, observed_throughput, paired, stage_allocation, summarize_quality
 
 
@@ -62,3 +63,12 @@ def test_throughput_uses_complete_monotonic_batches_after_filtering():
 def test_pareto_excludes_missing_and_dominated_observations():
     values = [{"cost": 1, "f1": .5}, {"cost": 1.1, "f1": .4}, {"cost": 2, "f1": .8}, {"cost": None, "f1": 1}]
     assert frontier(values, "cost", "f1") == [values[0], values[2]]
+
+
+def test_http_statuses_report_backend_and_provider_denominators_independently():
+    rows = [{"series": "pilot", "attempts": [{"http_status": 502}, {"http_status": None}],
+             "calls": [{"http_status": 401, "provider": "openai"}, {"http_status": 200, "provider": "google"}]}]
+    by_layer = {(r["layer"], r["provider"], r["code"]): (r["count"], r["n"], r["attempts"])
+                for r in http_status_rows(rows)}
+    assert by_layer == {("Backend", "", 502): (1, 1, 2),
+                        ("Proveedor", "openai", 401): (1, 1, 1), ("Proveedor", "google", 200): (1, 1, 1)}

@@ -28,14 +28,15 @@ def cached_replay(path, revision):
     return read_replay(path)
 
 
-def load_sources():
+def load_sources(cohort):
     default = Config.load(ROOT / "config.yaml").database
     databases, replays = locations(default)
     manual = st.sidebar.text_input("SQLite de benchmark", placeholder=str(default))
     if manual.strip():
         chosen = [Path(manual.strip()).expanduser()]
     else:
-        chosen = st.sidebar.multiselect("Bases de benchmark", databases, default=databases[:1],
+        cohort_paths = [path for path in databases if path.parent.name == cohort]
+        chosen = st.sidebar.multiselect("Bases de benchmark", databases, default=cohort_paths or databases[:1],
                                         format_func=lambda path: f"{path.parent.name}/{path.name}")
     extras = st.sidebar.text_input("SQLite de reevaluación adicional", placeholder="Ruta a evaluation.sqlite3")
     if extras.strip():
@@ -131,12 +132,18 @@ def navigation():
 def main():
     st.set_page_config(page_title="Smart Pantry · Benchmarking", page_icon="📊", layout="wide")
     st.sidebar.header("Filtros globales")
-    base_rows, experiments, resources, evaluations = load_sources()
+    cohort = st.query_params.get("cohort")
+    base_rows, experiments, resources, evaluations = load_sources(cohort)
     source = st.sidebar.radio("Mediciones", ["live", "mock"], format_func=lambda value: "Reales" if value == "live" else "Simuladas")
     modes = st.sidebar.multiselect("Modo de medición", ["latency", "load"], key="benchmark-modes")
     eligible = {row["experiment"] for row in base_rows if row["source"] == source and (not modes or row["mode"] in modes)}
     options = sorted(eligible, key=lambda exp: experiments[exp]["created_at"], reverse=True)
-    chosen = st.sidebar.multiselect("Experimentos", options, default=options[:1])
+    latest = {}
+    for exp in options:
+        path = Path(experiments[exp]["path"])
+        if path.parent.name == cohort:
+            latest.setdefault(path, exp)
+    chosen = st.sidebar.multiselect("Experimentos", options, default=list(latest.values()) or options[:1])
     active = pick_evaluations(experiments, chosen, evaluations) if chosen else {}
     scope = [annotate(row, active[row["experiment"]]) for row in base_rows if row["experiment"] in active]
     rows = slice_rows(scope) if scope else []
@@ -159,7 +166,10 @@ def main():
 
     visual.legend()
     actions = navigation()
-    page = st.radio("Página de benchmark", list(actions), horizontal=True, label_visibility="collapsed", key="benchmark-page")
+    start_page = st.query_params.get("page", "Overview")
+    pages = list(actions)
+    page = st.radio("Página de benchmark", pages, index=pages.index(start_page) if start_page in actions else 0,
+                    horizontal=True, label_visibility="collapsed", key="benchmark-page")
     st.header(page)
     st.caption(f"{len(rows)} ejecuciones · {len({r['image_sha'] for r in rows})} imágenes distintas · "
                f"{len(labels)} configuraciones · {len({r['experiment'] for r in rows})} experimentos")
