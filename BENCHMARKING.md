@@ -43,13 +43,13 @@ Put development and test originals in separate imports using `--split developmen
 
 ## Run and inspect
 
-Use the integration directory in each terminal. Set `GEMINI_API_KEY` in the service terminal. The following PowerShell sequence reads the key with masked input and passes it via the environment.
+Use the integration directory in each terminal. From PowerShell, add `--prompt-api-keys` to enter missing provider keys with hidden input. The launcher passes them to the relevant server processes for the session. Keys stay out of files and Windows user variables.
 
 ```powershell
-$geminiSecret = Read-Host 'Gemini API key' -AsSecureString
-$env:GEMINI_API_KEY = [System.Net.NetworkCredential]::new('', $geminiSecret).Password
-.\.venv\Scripts\python.exe -m benchmarks serve --architectures all
+.\.venv\Scripts\python.exe -m benchmarks serve --architectures all --prompt-api-keys
 ```
+
+Use the same flag with `--config config.openai.yaml` or `--config config.anthropic.yaml`.
 
 From a second terminal, preview request volume and cost, then run a sequential measurement or a separate load experiment.
 

@@ -2,11 +2,13 @@
 
 from collections.abc import Mapping
 from contextlib import ExitStack
+from getpass import GetPassWarning, getpass
 from os import environ
 from pathlib import Path
 import subprocess
 import sys
 from time import perf_counter_ns, sleep
+from warnings import catch_warnings, simplefilter
 
 from .adapters import git_version
 from .contracts import Architecture, Config
@@ -26,8 +28,41 @@ def service_environment(spec: Architecture, source: Mapping[str, str]) -> dict[s
     return env
 
 
-def serve(config: Config, names: list[str]) -> None:
+API_KEYS = {"google": "GEMINI_API_KEY", "openai": "OPENAI_API_KEY",
+            "anthropic": "ANTHROPIC_API_KEY", "xai": "XAI_API_KEY"}
+
+
+def required_api_keys(spec: Architecture) -> set[str]:
+    """Resolve credentials for all providers bound to the profile."""
+    if spec.profile is None:
+        return {API_KEYS["google"]}
+    return {API_KEYS[binding.provider] for binding in spec.profile.stages().values()}
+
+
+def prompt_for_api_keys(variables: set[str], source: Mapping[str, str]) -> dict[str, str]:
+    """Read missing credentials from an interactive terminal with echo disabled."""
+    secrets = {}
+    for variable in sorted(variables):
+        if source.get(variable, "").strip():
+            continue
+        if not sys.stdin.isatty():
+            raise ValueError(f"{variable} requiere una terminal interactiva de PowerShell.")
+        try:
+            with catch_warnings():
+                simplefilter("error", GetPassWarning)
+                key = getpass(f"{variable} (entrada oculta): ").strip()
+        except (EOFError, GetPassWarning):
+            raise ValueError(f"No se pudo leer {variable} con la entrada oculta.") from None
+        if not key:
+            raise ValueError(f"La clave {variable} está vacía.")
+        secrets[variable] = key
+    return secrets
+
+
+def serve(config: Config, names: list[str], *, prompt_api_keys: bool = False) -> None:
     """Serve the requested clean worktrees until interrupted without using purchase history."""
+    keys_by_service = {name: required_api_keys(config.architectures[name]) for name in names} if prompt_api_keys else {}
+    secrets = prompt_for_api_keys(set().union(*keys_by_service.values()), environ) if prompt_api_keys else {}
     directory = config.database.parent / "services"
     with ExitStack() as stack:
         processes = []
@@ -40,6 +75,7 @@ def serve(config: Config, names: list[str]) -> None:
             state.mkdir(parents=True, exist_ok=True)
             log = stack.enter_context((state / "server.log").open("a", encoding="utf-8"))
             env = service_environment(spec, environ)
+            env.update({key: secrets[key] for key in keys_by_service.get(name, ()) if key in secrets})
             env.update(SMARTPRINT_DATABASE_PATH=str(state / "purchases.sqlite3"),
                        SMARTPRINT_BENCHMARK_TRACE_DIR=str(state / "traces"), SMARTPRINT_BENCHMARK_COMMIT=commit,
                        SMARTPRINT_BENCHMARK_SPAWN_NS=str(perf_counter_ns()))

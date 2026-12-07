@@ -70,6 +70,7 @@ def parser_for_cli() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     service = commands.add_parser("serve", help="start isolated architecture worktrees on their configured ports")
     service.add_argument("--architectures", nargs="+", default=["all"])
+    service.add_argument("--prompt-api-keys", action="store_true", help="prompt for missing provider keys without echo")
     workload(commands.add_parser("plan", help="estimate calls and cost before a live run"))
     run = commands.add_parser("run", help="run a live HTTP experiment")
     workload(run)
@@ -133,7 +134,7 @@ def export_results(store: Store, args: argparse.Namespace, directory: Path) -> P
 def run_command(args: argparse.Namespace, config: Config) -> object:
     """Dispatch the selected action while keeping non-network commands offline."""
     if args.command == "serve":
-        return serve(config, selected(args.architectures, config))
+        return serve(config, selected(args.architectures, config), prompt_api_keys=args.prompt_api_keys)
     if args.command == "plan":
         version, samples, _, estimate = load_inputs(settings_from(args, config), config)
         return {"dataset_version": version, "images": len(samples), "reviewed": sum(sample.ground_truth is not None
