@@ -5,13 +5,13 @@ from decimal import Decimal
 import re
 import unicodedata
 
-from rapidfuzz import fuzz
-
 from .contracts import Item, Receipt, digest
+from .matching import Edge, name_similarity, optimal_matches
 
 MISSING = "missing"
 EXTRA = "extra"
 UNASSIGNED = "unassigned"
+EVALUATOR_VERSION = "2.0.0"
 
 
 def normalize(text: str | None) -> str:
@@ -20,13 +20,24 @@ def normalize(text: str | None) -> str:
     return ' '.join(re.findall(r"\w+", text))
 
 
+
+def product_name(text: str | None) -> str:
+    """Normalize typography around product quantities without erasing numeric variants."""
+    folded = ''.join(c for c in unicodedata.normalize("NFKD", (text or "").casefold()) if not unicodedata.combining(c))
+    folded = re.sub(r"(?<=\d)\s*[x×]\s*(?=\d)", " x ", folded)
+    tokens = re.findall(r"\d+(?:[.,]\d+)?|[^\W\d_]+", folded)
+    return " ".join(
+        format(Decimal(token.replace(",", ".")).normalize(), "f") if token[0].isdecimal() else token
+        for token in tokens
+    )
+
 def compare_fields(reference: Item, prediction: Item) -> dict[str, bool]:
     """Check every attribute separately, including units and the printed line total."""
-    names = {normalize(reference.normalized_name), *(normalize(alias) for alias in reference.aliases)}
+    names = names_for(reference)
     expected_price = reference.unit_price
     unit_price = prediction.unit_price
     return {
-        "name": normalize(prediction.normalized_name) in names,
+        "name": product_name(prediction.normalized_name) in names,
         "quantity": prediction.quantity == reference.quantity,
         "weight_kg": number(prediction.weight_kg) == number(reference.weight_kg),
         "line_total": number(prediction.line_total) == number(reference.line_total),
@@ -40,44 +51,54 @@ def number(value: Decimal | float | None) -> Decimal | None:
     return Decimal(str(value)) if value is not None else None
 
 
-def candidates(expected: Item, observed: list[Item], threshold: float) -> list[int]:
-    """Rank candidate names, breaking ties by measured fields on duplicate lines."""
-    names = [normalize(name) for name in (expected.normalized_name, *expected.aliases)]
-    ranked = []
-    for index, item in enumerate(observed):
-        name = normalize(item.normalized_name)
-        fields = compare_fields(expected, item)
-        if not name or not any(names):
-            if not name and not any(names) and fields["line_total"] and item.line_total is not None:
-                ranked.append((100.0, sum(fields.values()), index))
-            continue
-        similarity = max(max(fuzz.ratio(ref, name), fuzz.token_sort_ratio(ref, name)) for ref in names if ref)
-        if similarity >= threshold:
-            ranked.append((similarity, sum(fields.values()), index))
-    return [index for _, _, index in sorted(ranked, key=lambda row: (-row[0], -row[1], row[2]))]
+def names_for(item: Item) -> set[str]:
+    return {name for value in (item.normalized_name, *item.aliases) if (name := product_name(value))}
+
+
+def verified_fields(item: Item) -> dict[str, object]:
+    """Treat null reference values as unavailable evidence."""
+    values = {"name": names_for(item), "quantity": item.quantity, "weight_kg": number(item.weight_kg),
+              "line_total": number(item.line_total), "unit_price": number(item.unit_price), "measure": item.measure}
+    return {field: value for field, value in values.items() if value is not None and value != set()}
+
+
+def line_assignments(expected: list[Item], observed: list[Item], threshold: float) -> tuple[dict, list[set]]:
+    """Map original indices and report all outcomes compatible with an optimal assignment."""
+    expected_order = sorted(range(len(expected)), key=lambda i: (canonical_item(expected[i]), str(expected[i].unit_price), sorted(names_for(expected[i]))))
+    observed_order = sorted(range(len(observed)), key=lambda i: (canonical_item(observed[i]), str(observed[i].unit_price)))
+    observed_names = [product_name(observed[i].normalized_name) for i in observed_order]
+    edges = []
+    for i in expected_order:
+        reference = expected[i]
+        names = names_for(reference)
+        evidence = verified_fields(reference)
+        row = []
+        for j, index in enumerate(observed_order):
+            item, name = observed[index], observed_names[j]
+            if names and name:
+                match = name_similarity(names, name, threshold)
+            elif not names and not name and reference.line_total is not None and number(reference.line_total) == number(item.line_total):
+                match = (False, 0)
+            else:
+                match = None
+            if match is not None:
+                fields = compare_fields(reference, item)
+                agreement = sum(fields[key] for key in evidence if key in {"quantity", "weight_kg", "line_total", "unit_price"})
+                row.append(Edge(j, *match, agreement))
+        edges.append(row)
+
+    chosen, options = optimal_matches(edges, len(observed))
+    matches = {i: observed_order[col] for i, col in zip(expected_order, chosen) if col < len(observed)}
+    possible = [set() for _ in expected]
+    for i, alternatives in zip(expected_order, options):
+        possible[i] = {observed_order[col] if col is not None else None for col in alternatives}
+    return matches, possible
 
 
 def match_lines(expected: list[Item], observed: list[Item], threshold: float) -> dict[int, int]:
-    """Find one-to-one name matches, augmenting paths to avoid losing viable lines."""
-    edges = [candidates(item, observed, threshold) for item in expected]
-    owners: dict[int, int] = {}
-
-    def assign(row: int, seen: set[int]) -> bool:
-        available = [column for column in edges[row] if column not in seen]
-        for column in available:
-            if column not in owners:
-                owners[column] = row
-                return True
-        for column in available:
-            seen.add(column)
-            if assign(owners[column], seen):
-                owners[column] = row
-                return True
-        return False
-
-    for row in sorted(range(len(edges)), key=lambda index: (len(edges[index]), index)):
-        assign(row, set())
-    return {row: column for column, row in owners.items()}
+    """Return one deterministic globally optimal line assignment."""
+    matches, _ = line_assignments(expected, observed, threshold)
+    return matches
 
 
 def evaluate(reference: Receipt, prediction: Receipt | None, parents: dict[int, int], threshold: float,

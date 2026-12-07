@@ -91,3 +91,31 @@ SQLite results go to `storage/benchmark.sqlite3`. Central traces and outcomes ar
 ```
 
 Unit tests exercise scoring, prices, matching and split rules. The integration test launches three real FastAPI services on loopback with isolated databases, substitutes a mock only at the Google HTTP transport, interrupts and resumes a sequential run, exercises a load run, and checks the Streamlit dashboard from the SQLite output. It does not use a Google credential, the real ticket directory, or the live results database.
+
+## Independent offline reevaluation
+
+The original Spanish receipt experiment is
+`exp-53bdb7e9643040b7a01cbcf0883c66c4`. Local annotated tags record the exact architecture commits from its saved plan:
+
+| Tag | Commit |
+| --- | --- |
+| `benchmark-baseline/2026-12-07/flash-single` | `cff47a8a666ddb75146572125971f14a07a218f5` |
+| `benchmark-baseline/2026-12-07/flash-two-calls` | `599ffe1e41b3f85d80dc53d3a8207fbfc24cd33c` |
+| `benchmark-baseline/2026-12-07/flash-decision` | `5b270f1a734fa578506924672cbf4357d0b8bd79` |
+
+Run replay with a new output directory. It joins annotations by image SHA-256, opens the source benchmark database read-only, and requires one terminal attempt for every original run. It writes the per-ticket scores to a separate SQLite database and saves a JSON report plus an exact copy of the ground truth. The report identifies the source plan and attempts, the ground-truth version by content hash, and the evaluator by version, source hashes and runtime. It does not import the new scores into the legacy dashboard or use the legacy in-place `benchmarks evaluate` command.
+
+```powershell
+.\.venv\Scripts\python.exe -m benchmarks.replay `
+  --database storage/benchmark.sqlite3 `
+  --experiment exp-53bdb7e9643040b7a01cbcf0883c66c4 `
+  --ground-truth ../../SmartPrint/benchmarks/receipt_ground_truth.json `
+  --output storage/reevaluations/baseline-2026-12-07-replay `
+  --review-status provisional
+```
+
+Evaluator 2.0.0 maximizes the number of one-to-one line matches, then favors exact normalized names and aliases, fuzzy name similarity and agreement in known numeric fields. Categories play no part in match selection. If equally optimal matches give different correctness outcomes for a field, that field is reported as ambiguous. Numeric spelling variants such as spacing around units and decimal separators are normalized. Different numeric contents are retained.
+
+A null annotation field is treated as unverifiable for this dataset. Detection recall counts known annotated lines on both complete and partial receipts. Precision, F1, extra-line penalties and grouped totals use complete receipts. Unmatched predictions on partial receipts remain unjudged. The grouped metric compares sums over repeated normalized names or uniquely declared aliases and reports them separately from physical line matching. The date and seller denominators include only annotated values. Seller equality is based on normalized text and measures a different criterion from the original chain-alias and mention report. The visible ticket total and price per kilogram remain outside these metrics.
+
+The Spanish reference snapshot is provisional until the labels are checked against the images. Keep the original annotations and all replay artifacts private. For a revised annotation set, run a new evaluation rather than replacing an old result. A classifier comparison with identical inputs is outside this replay.
