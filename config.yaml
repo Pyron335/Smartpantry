@@ -1,0 +1,25 @@
+architectures:
+  flash-single:
+    branch: benchmark/flash-single
+    worktree: ../arch-flash-single
+    base_url: http://127.0.0.1:8101
+    maximum_calls: {gemini-3.1-flash-lite: 1}
+  flash-two-calls:
+    branch: benchmark/flash-two-calls
+    worktree: ../arch-flash-two-calls
+    base_url: http://127.0.0.1:8102
+    maximum_calls: {gemini-3.1-flash-lite: 2}
+  flash-decision:
+    branch: benchmark/flash-decision
+    worktree: ../arch-flash-decision
+    base_url: http://127.0.0.1:8103
+    maximum_calls: {gemini-3.1-flash-lite: 1, gemini-decision-1: 1}
+dataset: datasets/local/manifest.json
+database: storage/benchmark.sqlite3
+pricing: prices.yaml
+timeout_seconds: 70
+trace_timeout_seconds: 2
+retries: 0
+retry_backoff_seconds: 1
+concurrency_levels: [1, 5, 10, 25, 50]
+name_similarity: 88

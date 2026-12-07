@@ -1,0 +1,93 @@
+# Central receipt benchmarks
+
+The benchmark lives on `benchmarking` in a separate Git worktree. It sends raw image bytes to the same `POST /api/photos` route used by the app. Each architecture uses its existing pipeline and a separate local purchases database.
+
+| Worktree | Port | Calls for a receipt with classifiable products |
+| --- | --- | --- |
+| `arch-flash-single` | 8101 | One Gemini 3.1 Flash-Lite interaction with the image and a combined schema |
+| `arch-flash-two-calls` | 8102 | Flash-Lite with the image, followed by Flash-Lite with normalized names |
+| `arch-flash-decision` | 8103 | Flash-Lite with the image, followed by Gemini Decision 1 with normalized names |
+
+The runner fingerprints the uploaded image, and the backend verifies the same byte digest in the correlated visual trace. Classifiers in the split pipelines receive the extracted names. Reviewed annotations are used by the evaluator after the HTTP response. All architectures reuse the current SmartPrint catalog. Architecture commits, active model IDs, provider-reported model versions when available, prompt hashes, catalog, dataset digest, inference settings, and prices are preserved per experiment.
+
+## Set up the worktrees
+
+With the four branches available locally, run the following from the base Git checkout and then open the `benchmarking` directory in an editor.
+
+```powershell
+$lab = Join-Path (Split-Path (git rev-parse --show-toplevel)) 'SmartPrint-lab'
+New-Item -ItemType Directory -Force $lab | Out-Null
+git worktree add (Join-Path $lab 'benchmarking') benchmarking
+git worktree add (Join-Path $lab 'arch-flash-single') benchmark/flash-single
+git worktree add (Join-Path $lab 'arch-flash-two-calls') benchmark/flash-two-calls
+git worktree add (Join-Path $lab 'arch-flash-decision') benchmark/flash-decision
+Set-Location (Join-Path $lab 'benchmarking')
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+On Linux or macOS use `.venv/bin/python` in place of `.\.venv\Scripts\python.exe`. The three architecture worktrees must be clean. The launcher passes the commit to each process, and the runner checks the returned service version before sending an image. `config.yaml` defines paths, endpoints, timeouts, retry status codes and concurrency levels. Add another instrumented service by extending the configuration with its branch, worktree, base URL, endpoint paths, and maximum model calls per ticket.
+
+## Import and review data
+
+The default private dataset lives under `datasets/local`, with `images/`, `ground_truth/`, and `manifest.json`. Import copies the original files without rewriting them. Paired files use the same basename and a `.json` annotation. A valid annotation can include `purchase_date`, `purchase_location`, and `items` with `normalized_name`, optional `aliases`, `quantity`, `weight_kg`, `line_total`, optional `unit_price`, and a `subcategory_id` from the existing catalog. Legacy `name` is accepted when `normalized_name` is absent. Use `null` for missing values and intentionally unassigned categories. Use a manually verified empty `items` array for negative examples.
+
+```powershell
+$backup = Join-Path $env:USERPROFILE 'SmartPrint-respaldo-1067dd3f\benchmarks\local'
+.\.venv\Scripts\python.exe -m benchmarks dataset import --source $backup --provenance 'local backup'
+.\.venv\Scripts\python.exe -m benchmarks dataset list
+.\.venv\Scripts\python.exe -m benchmarks dataset review --tickets TICKET_ID
+```
+
+`dataset review` is a declaration that the selected labels were checked against the images by a person. Ensure category IDs, decimals, units, and normalized names are correct before using it. Unreviewed samples can be measured for latency, usage, and reliability. Their accuracy is unavailable. Use `--reviewed` on import for already verified labels. Edit the manifest to add lighting, difficulty, source, supermarket, country, and currency. Dimensions, size, MIME, and SHA-256 are read from the image. The API currently expects euro totals and supports PNG, JPEG, and WebP.
+
+Put development and test originals in separate imports using `--split development` and `--split test`. To attach normalized or robustness images, import a directory with `--variant normalized --of ORIGINAL_TICKET_ID --split test` using the original's split. The manifest rejects cross-split groups, orphan variants, and identical image bytes. Each variant can have its own manual annotation. The manifest, all annotation hashes, and the image hashes determine the version. An experiment records its selected samples and reviewed reference values for later reevaluation. Keep original image files for inspection in the dashboard.
+
+## Run and inspect
+
+Use the central directory in each terminal. Set `GEMINI_API_KEY` in the service terminal. The following PowerShell sequence reads the key with masked input and passes it via the environment.
+
+```powershell
+$geminiSecret = Read-Host 'Gemini API key' -AsSecureString
+$env:GEMINI_API_KEY = [System.Net.NetworkCredential]::new('', $geminiSecret).Password
+.\.venv\Scripts\python.exe -m benchmarks serve --architectures all
+```
+
+From a second terminal, preview request volume and cost, then run a sequential measurement or a separate load experiment.
+
+```powershell
+Set-Location (Join-Path $env:USERPROFILE 'SmartPrint-lab\benchmarking')
+.\.venv\Scripts\python.exe -m benchmarks plan --architectures all --repetitions 5
+.\.venv\Scripts\python.exe -m benchmarks run --architectures all --repetitions 5 --seed 42
+.\.venv\Scripts\python.exe -m benchmarks run --architectures all --mode load --concurrency 10 --repetitions 5
+```
+
+Use `--tickets ID1 ID2`, `--split test`, or `--limit 1` for a subset. The load levels are 1, 5, 10, 25 and 50. To reach the selected level, provide at least that many trials per architecture. No architectures share a load window. Sequential latency runs shuffle the architecture order separately for each ticket and repetition with the recorded seed. Trace reads happen outside the measured HTTP upload time.
+
+Use the experiment ID printed by `run` to inspect progress, continue a partial experiment, recompute scores, or export. Retry limits apply per run. Previous attempts, including interrupted requests with unknown upstream outcomes, remain in the database. A resumed experiment skips completed runs and will reject changed inputs, commits, settings, or prices. A process killed during an upstream request may already have incurred a provider charge. Local result deduplication does not guarantee exactly-once billing.
+
+```powershell
+.\.venv\Scripts\python.exe -m benchmarks progress --experiment EXPERIMENT_ID
+.\.venv\Scripts\python.exe -m benchmarks run --resume EXPERIMENT_ID
+.\.venv\Scripts\python.exe -m benchmarks evaluate --experiment EXPERIMENT_ID
+.\.venv\Scripts\python.exe -m benchmarks export --experiment EXPERIMENT_ID --format csv --table calls
+.\.venv\Scripts\python.exe -m benchmarks export --experiment EXPERIMENT_ID --format json
+.\.venv\Scripts\python.exe -m streamlit run dashboard/app.py --server.address 127.0.0.1
+```
+
+SQLite results go to `storage/benchmark.sqlite3`. Central traces and outcomes are committed incrementally per attempt. Service logs, purchase drafts, and temporary trace files live in `storage/services/`. The private dataset and storage directories are ignored by Git. Exports can contain receipt data and should stay in a private location.
+
+## Interpret results
+
+- **Timing.** The client timer stops when it has read the response body. The backend timer runs from arrival in middleware to sending the last response body. Provider calls, JSON validation, API input encoding, decoding and local persistence are separate spans. The dashboard timeline uses measured offsets, including nested work. Browser rectification, normalization, and compression are outside this HTTP benchmark and are reported as unavailable. Startup is measured from managed process launch to readiness. The first benchmark upload handled by each process is counted as cold; restart services between experiments to sample new cold starts. CPU time and peak sampled RSS describe the independent benchmark process during a measurement window. Reported maximum throughput is the highest observed successful rate for measured batches.
+- **Quality.** One-to-one matching uses normalized names, manually declared aliases and a configurable similarity threshold, with measured attributes as tie-breakers for duplicate names. Each attribute is scored independently. Global correctness includes every expected line. Conditional category accuracy uses only fully correct extracted lines. Category-level F1 uses observed catalog labels and confusion matrices preserve missing, extra and intentionally unassigned labels. Hallucination rate counts unmatched predictions. Perfect receipts require correct headers and all expected attributes and subcategories, with no extras. Repeat consistency compares normalized structured results pairwise for runs with predictions; failure rates are reported separately.
+- **Cost.** `prices.yaml` is the versioned standard paid-tier rate card. The planner uses token budgets per model and request counts including configured retries. The budgets are planning estimates, not provider caps. Runtime estimates depend on usage returned by the provider. Missing billed token fields make a call unpriced. Per-ticket costs and volume projections state the number of fully priced samples. Costs attributed to retries are included when pricing is available. [Google Gemini API pricing](https://aistudio.google.com/docs/pricing)
+- **Reliability.** HTTP response validity and schema compliance are separate from provider JSON and schema checks. A partial classification, timeout, malformed result, or unverified visual input is visible in the run status. The dashboard opens on live results; mock runs are labeled and appear under the separate `mock` selection.
+
+## Verify the implementation
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest benchmarks/tests -q
+```
+
+Unit tests exercise scoring, prices, matching and split rules. The integration test launches three real FastAPI services on loopback with isolated databases, substitutes a mock only at the Google HTTP transport, interrupts and resumes a sequential run, exercises a load run, and checks the Streamlit dashboard from the SQLite output. It does not use a Google credential, the real ticket directory, or the live results database.

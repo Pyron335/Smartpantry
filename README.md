@@ -1,5 +1,7 @@
 # SmartPrint
 
+See the [central benchmark guide](BENCHMARKING.md) to compare the three architecture worktrees over HTTP.
+
 SmartPrint scans purchase receipts in the browser. Open the camera or choose an image from the gallery, adjust the crop, and review the resulting JPEG before submitting it. FastAPI validates the JPEG in memory. When Gemini is enabled, the server extracts and classifies the products and saves a local draft. The server discards the photo when the request finishes.
 
 SmartPantry is the broader project. Its goal is to record purchases from receipts, track pantry stock, and generate shopping lists. SmartPrint uploads receipts, extracts their contents, and saves the results as local drafts.

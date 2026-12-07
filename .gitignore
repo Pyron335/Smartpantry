@@ -9,3 +9,6 @@ __pycache__/
 *.sqlite3-*
 # OpenCV.js is installed from the versioned upstream build documented in README.md.
 /Frontend/static/vendor/opencv-4.12.0.js
+/datasets/local/
+/storage/
+.pytest_cache/

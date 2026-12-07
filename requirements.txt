@@ -1,0 +1,10 @@
+-r Backend/requirements.txt
+httpx==0.29.0
+PyYAML==6.0.4
+rapidfuzz==3.14.7
+psutil==7.2.2
+streamlit==1.68.0
+plotly==6.9.0
+pandas==3.1.2
+pytest==9.2.0
+opentelemetry-api==1.46.1
