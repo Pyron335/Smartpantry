@@ -17,7 +17,7 @@ import httpx
 import psutil
 import yaml
 
-from .adapters import SmartPrintHTTP, catalog_parents, validate_visual_trace
+from .adapters import SmartPrintHTTP, catalog_parents, validate_provider_trace, validate_visual_trace
 from .contracts import Config, Pricing, digest
 from .cost import estimate
 from .dataset import Sample, load_dataset
@@ -66,7 +66,7 @@ def load_inputs(settings: dict, config: Config) -> tuple[str, list[Sample], Pric
     dataset_version, samples = load_dataset(Path(settings["manifest"]), settings["split"], set(settings["tickets"]),
                                             settings["limit"])
     pricing = pricing_at(config.pricing)
-    planning = {name: estimate(config.architectures[name].maximum_calls,
+    planning = {name: estimate(config.architectures[name].call_budget(),
                                len(samples) * settings["repetitions"] * (settings["retries"] + 1), pricing)
                 for name in settings["architectures"]}
     return dataset_version, samples, pricing, planning
@@ -126,6 +126,8 @@ async def perform_trial(store: Store, run: dict, adapter: SmartPrintHTTP, sample
                 outcome.update(status="trace_unavailable", error="correlated_trace_unavailable")
             elif not validate_visual_trace(trace, sample):
                 outcome.update(status="input_mismatch", error="visual_input_mismatch")
+            elif not validate_provider_trace(trace, adapter.spec):
+                outcome.update(status="input_mismatch", error="provider_binding_mismatch")
         provider_retry = trace is not None and outcome["status"] != "ok" and any(
             span["attributes"].get("status") in settings["retry_statuses"]
             for span in trace["spans"] if span["name"] == "provider"
@@ -164,12 +166,15 @@ async def execute(experiment: str, settings: dict, config: Config, store: Store)
                                                        for item in sample.ground_truth.items):
                 raise ValueError(f"Reviewed annotation for {sample.entry.id} contains an unknown subcategory ID.")
         versions = {name: {"architecture": name, "branch": config.architectures[name].branch, "commit": commit,
-                           "service": info.model_dump(mode="json", exclude={"pid", "runtime_id", "startup_ns"}),
+                           "service": info.model_dump(mode="json", exclude={"pid", "runtime_id", "startup_ns"} |
+                                                      ({"profile"} if info.profile is None else set())),
                            "catalog": catalog} for name, (info, catalog, commit) in structure.items()}
         version_ids = {name: info[2] for name, info in structure.items()}
         plan = {"settings": settings, "dataset_version": dataset_version, "commits": version_ids,
                 "version_records": versions, "pricing": pricing.model_dump(mode="json"), "runner": runner_version(),
-                "services": {name: config.architectures[name].model_dump(mode="json", exclude={"worktree"}) for name in names}}
+                "services": {name: spec.model_dump(mode="json", exclude={"worktree",
+                                     "profile" if spec.profile is None else "maximum_calls"})
+                             for name, spec in config.architectures.items() if name in names}}
         queue = schedule(names, samples, settings["repetitions"], settings["seed"], settings["mode"])
         store.initialize(experiment, plan, dataset_version, versions, samples, queue)
         pids = {name: info.pid if config.architectures[name].base_url.host == "127.0.0.1" else None

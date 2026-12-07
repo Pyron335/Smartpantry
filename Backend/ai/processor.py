@@ -38,6 +38,25 @@ class ReceiptPipeline(Protocol):
         ...
 
 
+class CombinedReceiptExtractor(Protocol):
+    """Extract and categorize a ticket in one provider operation."""
+
+    async def extract_ticket(self, image: bytes, media_type: str) -> Ticket: ...
+
+
+class CombinedReceiptProcessor:
+    """Apply the combined strategy's timeout independent of its provider."""
+
+    def __init__(self, extractor: CombinedReceiptExtractor) -> None:
+        self._extractor = extractor
+
+    async def process(self, image: bytes, media_type: str) -> ProcessedReceipt:
+        with phase("combined"):
+            async with timeout(STAGE_TIMEOUT_SECONDS):
+                ticket = await self._extractor.extract_ticket(image, media_type)
+        return ProcessedReceipt(ticket=ticket, classification_incomplete=False)
+
+
 class ReceiptProcessor:
     """Coordinate receipt extraction and classification through provider interfaces."""
 

@@ -149,7 +149,7 @@ class Store:
                     correlation, i, info["stage"], info["model"], info.get("reported_model"), info["endpoint"],
                     span["duration_ns"], info.get("status"), info.get("retries"), info.get("error"),
                     info.get("prompt_sha256"), info.get("input_kind"), *[usage.get(key) for key in TOKENS.values()],
-                    calculate(info["model"], usage, pricing),
+                    calculate(info["model"], usage, pricing, info.get("provider")),
                 ))
 
     def progress(self, experiment: str) -> dict:
@@ -168,7 +168,7 @@ class Store:
     def result_rows(self, experiment: str) -> list[dict]:
         """Return final attempts for analytics, including failures and their raw data."""
         return self.rows("""
-            SELECT r.id AS run_id,r.repetition,r.position,t.ticket_id,t.metadata_json AS ticket_json,t.ground_truth_json,
+            SELECT r.id AS run_id,r.version_id,r.repetition,r.position,t.ticket_id,t.metadata_json AS ticket_json,t.ground_truth_json,
                    v.architecture,v.branch,v.commit_sha,v.metadata_json AS version_json,v.catalog_json,
                    a.*,tr.duration_ns AS internal_ns,tr.ordinal AS runtime_ordinal,tr.trace_json,e.metrics_json
             FROM runs r JOIN versions v ON v.id=r.version_id JOIN tickets t ON r.ticket=t.id
@@ -184,8 +184,14 @@ class Store:
 
     def provider_calls(self, experiment: str) -> list[dict]:
         """Fetch provider observations across all HTTP attempts."""
-        return self.rows("SELECT p.*,a.run_id,v.architecture FROM provider_calls p JOIN attempts a ON a.id=p.attempt "
-                         "JOIN runs r ON r.id=a.run_id JOIN versions v ON v.id=r.version_id WHERE r.experiment=?", (experiment,))
+        return self.rows("""
+            SELECT p.*, a.run_id, v.architecture, COALESCE(json_extract(s.attributes_json,'$.provider'),'google') AS provider
+            FROM provider_calls p JOIN attempts a ON a.id=p.attempt
+            JOIN runs r ON r.id=a.run_id JOIN versions v ON v.id=r.version_id
+            LEFT JOIN spans s ON s.attempt=p.attempt AND s.position=p.position
+            WHERE r.experiment=?
+        """, (experiment,))
+
 
     def reevaluate(self, run_id: int, attempt: str, score: dict) -> None:
         """Save a new calculation against the original immutable annotation."""

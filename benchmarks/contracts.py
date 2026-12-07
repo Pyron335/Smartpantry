@@ -1,5 +1,6 @@
 """Validate configuration, versioned dataset manifests, and HTTP contracts."""
 
+from collections import Counter
 from datetime import date
 from decimal import Decimal
 from hashlib import sha256
@@ -9,6 +10,8 @@ from typing import Annotated, Literal
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, HttpUrl, model_validator
 import yaml
+
+from Backend.ai_settings import AIProfile
 
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 Identifier = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]+$")]
@@ -33,7 +36,19 @@ class Architecture(BaseModel):
     catalog_path: str = "/api/categories"
     metadata_path: str = "/api/benchmark/meta"
     trace_path: str = "/api/benchmark/traces/{correlation}"
-    maximum_calls: dict[str, Annotated[int, Field(ge=0)]]
+    profile: AIProfile | None = None
+    maximum_calls: dict[str, Annotated[int, Field(ge=0)]] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def check_call_budget(self):
+        if (self.profile is None) != bool(self.maximum_calls):
+            raise ValueError("Set a profile or the legacy maximum_calls, but not both.")
+        return self
+
+    def call_budget(self) -> dict[str, int]:
+        if self.profile is None:
+            return self.maximum_calls
+        return dict(Counter(f"{binding.provider}/{binding.model}" for binding in self.profile.stages().values()))
 
 
 class Config(BaseModel):
@@ -186,6 +201,7 @@ class ServiceInfo(BaseModel):
     pid: int | None = Field(default=None, gt=0)
     commit: str | None = None
     provider: str
+    profile: AIProfile | None = None
     inference: dict
 
 

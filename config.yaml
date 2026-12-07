@@ -1,19 +1,27 @@
 architectures:
   flash-single:
-    branch: benchmark/flash-single
-    worktree: ../arch-flash-single
-    base_url: http://127.0.0.1:8101
-    maximum_calls: {gemini-3.1-flash-lite: 1}
+    branch: integration/provider-decoupling
+    worktree: .
+    base_url: http://127.0.0.1:8111
+    profile:
+      strategy: combined
+      image: {provider: google, model: gemini-3.1-flash-lite}
   flash-two-calls:
-    branch: benchmark/flash-two-calls
-    worktree: ../arch-flash-two-calls
-    base_url: http://127.0.0.1:8102
-    maximum_calls: {gemini-3.1-flash-lite: 2}
+    branch: integration/provider-decoupling
+    worktree: .
+    base_url: http://127.0.0.1:8112
+    profile:
+      strategy: split_structured
+      image: {provider: google, model: gemini-3.1-flash-lite}
+      classification: {provider: google, model: gemini-3.1-flash-lite}
   flash-decision:
-    branch: benchmark/flash-decision
-    worktree: ../arch-flash-decision
-    base_url: http://127.0.0.1:8103
-    maximum_calls: {gemini-3.1-flash-lite: 1, gemini-decision-1: 1}
+    branch: integration/provider-decoupling
+    worktree: .
+    base_url: http://127.0.0.1:8113
+    profile:
+      strategy: split_choice
+      image: {provider: google, model: gemini-3.1-flash-lite}
+      classification: {provider: google, model: gemini-decision-1}
 dataset: datasets/local/manifest.json
 database: storage/benchmark.sqlite3
 pricing: prices.yaml

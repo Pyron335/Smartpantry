@@ -22,7 +22,7 @@ from benchmarks.analytics import reevaluate, summarize
 from benchmarks.contracts import Config
 from benchmarks.dataset import import_pairs
 from benchmarks.runner import execute
-from benchmarks.services import stop
+from benchmarks.services import service_environment, stop
 from benchmarks.store import Store
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -40,7 +40,7 @@ def workspace(tmp_path):
     """Start all three real services with private databases and a mocked provider."""
     config = Config.load(ROOT / "config.yaml")
     if not all(spec.worktree.is_dir() for spec in config.architectures.values()):
-        pytest.skip("Integration requires the three instrumented Git worktrees.")
+        pytest.skip("Integration requires the configured instrumented Git checkout.")
     config.database = tmp_path / "smoke.sqlite3"
     config.dataset = tmp_path / "dataset" / "manifest.json"
     samples = tmp_path / "input"
@@ -55,8 +55,8 @@ def workspace(tmp_path):
         for name, spec in config.architectures.items():
             port = free_port()
             spec.base_url = HttpUrl(f"http://127.0.0.1:{port}")
-            child_env = {key: value for key, value in environ.items() if not key.startswith("SMARTPRINT_")}
-            child_env.update(SMARTPRINT_AI_PROVIDER="gemini", GEMINI_API_KEY="mock-provider-only",
+            child_env = service_environment(spec, environ)
+            child_env.update(GEMINI_API_KEY="mock-provider-only",
                              SMARTPRINT_DATABASE_PATH=str(tmp_path / f"{name}-drafts.sqlite3"),
                              SMARTPRINT_BENCHMARK_TRACE_DIR=str(tmp_path / name),
                              SMARTPRINT_BENCHMARK_COMMIT=git_version(spec.worktree, spec.branch),
@@ -108,6 +108,11 @@ def test_http_pipeline_traces_resume_load_and_dashboard(workspace, monkeypatch):
         assert len(store.all_attempts("mock-latency")) == 6
         calls = store.provider_calls("mock-latency")
         assert len(calls) == 10
+        assert {row["provider"] for row in calls} == {"google"}
+        recorded = {row["architecture"]: json.loads(row["version_json"])["profile"]
+                    for row in store.result_rows("mock-latency")}
+        assert recorded == {name: spec.profile.model_dump(mode="json") for name, spec in config.architectures.items()}
+        assert {row["architecture"] for row in calls if row["endpoint"] == "decisions"} == {"flash-decision"}
         assert sum(row["input_kind"] == "image" for row in calls) == 6
         assert all(row["usd"] is not None for row in calls)
         assert all(row["http_status"] == 200 for row in calls)

@@ -57,31 +57,16 @@ def image_input(image: bytes, mime: str) -> None:
         trace["visual_input"] = {"sha256": sha256(image).hexdigest(), "bytes": len(image), "mime": mime}
 
 
-async def provider_post(client, endpoint: str, *, payload: dict, stage: str, prompt_hash=None, **options):
-    """Time the same provider POST and return its response plus an optional call record."""
-    trace = CURRENT.get()
-    if trace is None:
+async def provider_post(client, endpoint: str, *, payload: dict, provider: str, model: str, stage: str,
+                        input_kind: str, prompt_hash: str, **options):
+    """Time a provider request using explicitly supplied trace metadata."""
+    if CURRENT.get() is None:
         return await client.post(endpoint, json=payload, **options), None
-    content = payload["input"]
-    prompt_hash = prompt_hash or fingerprint([payload.get("system_instruction"), payload.get("response_format")])
-    with phase("provider", stage=stage, model=payload["model"], endpoint=endpoint,
-               input_kind="image" if isinstance(content, list) and any(p.get("type") == "image" for p in content) else "text",
-               prompt_sha256=prompt_hash, retries=0) as call:
+    with phase("provider", provider=provider, stage=stage, model=model, endpoint=endpoint,
+               input_kind=input_kind, prompt_sha256=prompt_hash, retries=0) as call:
         response = await client.post(endpoint, json=payload, **options)
         call["status"] = response.status_code
     return response, call
-
-
-def provider_usage(call: dict | None, envelope: object) -> None:
-    """Copy only the usage fields actually returned by the provider."""
-    if call is None or not isinstance(envelope, dict):
-        return
-    call["reported_model"] = envelope.get("model_version") or envelope.get("model")
-    usage = envelope.get("usage")
-    if isinstance(usage, dict):
-        call["usage"] = {key: usage.get(key) for key in (
-            "total_input_tokens", "total_output_tokens", "total_cached_tokens", "total_thought_tokens"
-        ) if type(usage.get(key)) is int and usage[key] >= 0}
 
 
 class ReceiptTraceMiddleware:

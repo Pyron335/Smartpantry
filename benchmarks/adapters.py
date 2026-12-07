@@ -47,7 +47,13 @@ class SmartPrintHTTP:
         meta = await self.client.get(self.url(self.spec.metadata_path), timeout=10)
         meta.raise_for_status()
         info = ServiceInfo.model_validate(meta.json())
-        if info.variant != variant or info.provider != "gemini":
+        profile = self.spec.profile
+        if profile is None:
+            matches = info.profile is None and info.variant == variant and info.provider == "gemini"
+        else:
+            matches = (info.profile == profile and info.variant == profile.strategy
+                       and info.provider == profile.provider() and info.models == profile.models())
+        if not matches:
             raise ValueError(f"Service for {variant} is misconfigured: {info.variant}/{info.provider}.")
         if info.commit != commit:
             raise ValueError(f"Service for {variant} does not report the expected commit; restart it.")
@@ -128,3 +134,19 @@ def validate_visual_trace(trace: dict, sample: Sample) -> bool:
     image = trace.get("visual_input", {})
     return (len(vision) == 1 and vision[0]["input_kind"] == "image" and image.get("sha256") == sample.entry.sha256
             and image.get("mime") == sample.entry.mime and image.get("bytes") == sample.entry.size_bytes)
+
+
+def validate_provider_trace(trace: dict, spec: Architecture) -> bool:
+    """Check that the measured calls actually used the configured stage bindings."""
+    if spec.profile is None:
+        return True
+    expected = {stage if stage in {"combined", "extraction"} else "classification": binding
+                for stage, binding in spec.profile.stages().items()}
+    for span in trace["spans"]:
+        if span["name"] != "provider":
+            continue
+        attributes = span["attributes"]
+        binding = expected.get(attributes.get("stage"))
+        if binding is None or (attributes.get("provider"), attributes.get("model")) != (binding.provider, binding.model):
+            return False
+    return True

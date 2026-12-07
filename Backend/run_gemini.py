@@ -11,7 +11,7 @@ from httpx2 import HTTPStatusError, RequestError
 from PIL import Image
 import uvicorn
 
-from ai import gemini_extraction_model
+from ai.google import gemini_extraction_model
 from ai.contracts import ReceiptExtractionError
 from ai.gemini import GeminiReceiptExtractor, open_gemini_client
 

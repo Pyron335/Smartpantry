@@ -25,9 +25,12 @@ def decorate(result: dict, experiment: dict, settings: dict) -> dict:
     """Project immutable trial fields into the dashboard filter and chart dimensions."""
     entry = json.loads(result["ticket_json"])
     version = json.loads(result["version_json"])
+    series = f"{result['architecture']} · {result['commit_sha'][:7]}"
+    if version.get("profile"):
+        series += f" · {result['version_id'][:7]}"
     return result | {"experiment": experiment["id"], "date": pd.to_datetime(result["started_ns"], unit="ns", utc=True),
                      "dataset": settings["manifest"], "concurrency": settings["concurrency"],
-                     "series": f"{result['architecture']} · {result['commit_sha'][:7]}",
+                     "series": series,
                      "models": sorted(set(version["models"].values())),
                      "resolution_mp": entry["width"] * entry["height"] / 1e6, "image_kb": entry["size_bytes"] / 1000,
                      "products": entry["product_count"], "supermarket": entry["supermarket"] or "Unspecified",

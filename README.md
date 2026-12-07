@@ -105,17 +105,23 @@ To diagnose a Gemini error while SmartPrint is running, execute `.\.venv\Scripts
 | `SMARTPRINT_GEMINI_MODEL` | Legacy fallback for the extraction model when its new setting is absent. |
 | `SMARTPRINT_DATABASE_PATH` | Optional path to the SQLite file. Defaults to `Backend/data/smartprint.sqlite3`. |
 
-With Gemini enabled, the server selects the pipeline defined by the checked-out benchmark branch, unless `SMARTPRINT_GEMINI_VARIANT` overrides it.
+Set `SMARTPRINT_AI_PROFILE` to select the strategy and model bindings independently. It takes precedence over the existing Gemini variables. With no profile, the legacy Gemini flags still select the branch default or its override.
 
-| Branch | Pipeline | Receipt processing |
-| --- | --- | --- |
-| `benchmark/flash-single` | `flash-single` | One Gemini 3.1 Flash-Lite interaction reads the image and returns purchase fields and subcategory IDs together. |
-| `benchmark/flash-two-calls` | `flash-two-calls` | Gemini 3.1 Flash-Lite reads the image. A separate Flash-Lite interaction classifies the normalized names. |
-| `benchmark/flash-decision` | `flash-decision` | Gemini 3.1 Flash-Lite reads the image. One Gemini Decision 1 request classifies the normalized names with a choice question per identifiable line. |
+| Strategy | Stages |
+| --- | --- |
+| `combined` | An image binding that extracts and categorizes in one call. |
+| `split_structured` | An image extraction binding and a structured text classification binding. |
+| `split_choice` | An image extraction binding and a closed-choice classification binding. |
+
+For a Google `split_structured` profile, set this JSON before starting the server with the existing launcher.
+
+```powershell
+$env:SMARTPRINT_AI_PROFILE = '{"strategy":"split_structured","image":{"provider":"google","model":"gemini-3.1-flash-lite"},"classification":{"provider":"google","model":"gemini-3.1-flash-lite"}}'
+```
 
 Interactions use `store=false`. The split pipelines send temporary line IDs and normalized names to their text stage and merge assignments by ID in the original order. They skip the text request for empty receipts. Decision 1 also skips unnamed products. A failed text stage preserves the draft and marks classification incomplete. An explicit `null` leaves a product pending review. Each provider stage has a 30-second limit. [Gemini 3.1 Flash-Lite](https://aistudio.google.com/docs/models/gemini-3.1-flash-lite) · [Gemini Decisions API](https://aistudio.google.com/docs/decisions-api) · [Gemini Interactions API](https://aistudio.google.com/docs/interactions-overview)
 
-To support another provider, implement `ReceiptExtractor.extract` or `ProductClassifier.classify` and inject the adapter into `ReceiptProcessor` in `Backend/ai/__init__.py`. Adapters raise `ReceiptExtractionError` for provider or response failures and `TimeoutError` for timeouts. The upload API uses the same final ticket contract with either adapter.
+Provider adapters implement the capabilities in `Backend/ai/provider.py` and are registered in `Backend/ai/__init__.py`. The processor composes the adapters and owns timeouts, line merging and partial classification behavior. Each configured provider opens one session per application process. Google is the only implemented provider in this branch.
 
 Use a sample receipt for the first live check. Google handles requests under its API terms. [Interactions data retention](https://aistudio.google.com/docs/interactions-overview#data-storage-retention) · [Gemini data use terms](https://aistudio.google.com/docs/terms)
 

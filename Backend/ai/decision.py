@@ -5,11 +5,11 @@ import json
 
 from httpx2 import AsyncClient, HTTPStatusError, RequestError, TimeoutException
 
-from benchmark_trace import fingerprint, phase, provider_post, provider_usage
+from benchmark_trace import fingerprint, phase, provider_post
 from catalog import CATEGORIES
 
 from .contracts import Classification, ClassificationProduct, ReceiptExtractionError
-from .gemini import _http_extraction_error
+from .gemini import _http_extraction_error, record_google_usage
 
 
 DECISION_MODEL = "gemini-decision-1"
@@ -47,7 +47,8 @@ class GeminiDecisionClassifier:
             raise ReceiptExtractionError("Gemini Decisions request exceeds the question or option limit.")
 
         try:
-            response, call = await provider_post(self._client, "decisions", stage="classification",
+            response, call = await provider_post(self._client, "decisions", provider="google", model=DECISION_MODEL,
+                                                 stage="classification", input_kind="text",
                                                  prompt_hash=DECISION_PROMPT_HASH, payload={
                 "model": DECISION_MODEL,
                 "input": json.dumps({"products": named}, ensure_ascii=False, separators=(",", ":")),
@@ -73,7 +74,7 @@ class GeminiDecisionClassifier:
             try:
                 envelope = response.json()
                 validation["json_valid"] = True
-                provider_usage(call, envelope)
+                record_google_usage(call, envelope)
                 answers = envelope["answers"]
                 if not isinstance(answers, dict):
                     raise TypeError("Expected an answers object.")

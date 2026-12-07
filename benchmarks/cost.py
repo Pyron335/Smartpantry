@@ -1,17 +1,28 @@
 """Calculate costs from a versioned rate card and explicit provider usage."""
 
 from decimal import Decimal
+from typing import get_args
 
-from .contracts import Pricing
+from Backend.ai_settings import ProviderName
+
+from .contracts import Pricing, Rate
 
 TOKENS = {"input": "total_input_tokens", "output": "total_output_tokens",
           "cached_input": "total_cached_tokens", "reasoning": "total_thought_tokens"}
 MILLION = 1_000_000
 
 
-def calculate(model: str, usage: dict, pricing: Pricing) -> float | None:
+def rate_for(pricing: Pricing, model: str, provider: str | None) -> Rate | None:
+    if provider is not None:
+        if rate := pricing.models.get(f"{provider}/{model}"):
+            return rate
+    # The unqualified rate keys in historical cards are Google rates.
+    return pricing.models.get(model) if provider in {None, "google"} else None
+
+
+def calculate(model: str, usage: dict, pricing: Pricing, provider: str | None = None) -> float | None:
     """Return an unavailable estimate if any required billed component is absent."""
-    rate = pricing.models.get(model)
+    rate = rate_for(pricing, model, provider)
     if rate is None:
         return None
     input_tokens = usage.get(TOKENS["input"])
@@ -31,7 +42,9 @@ def estimate(maximum_calls: dict[str, int], attempts: int, pricing: Pricing) -> 
     calls = {model: count * attempts for model, count in maximum_calls.items()}
     amounts: dict[str, Decimal | None] = {}
     for model, count in calls.items():
-        rate = pricing.models.get(model)
+        provider, _, identifier = model.partition("/")
+        rate = (rate_for(pricing, identifier, provider) if provider in get_args(ProviderName) and identifier
+                else rate_for(pricing, model, None))
         amounts[model] = (count * (rate.planning_input_tokens * rate.input +
                                   rate.planning_output_and_reasoning_tokens * max(rate.output, rate.reasoning)) / MILLION
                           if rate is not None else None)

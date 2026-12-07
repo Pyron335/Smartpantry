@@ -1,32 +1,30 @@
 # Central receipt benchmarks
 
-The benchmark lives on `benchmarking` in a separate Git worktree. It sends raw image bytes to the same `POST /api/photos` route used by the app. Each architecture uses its existing pipeline and a separate local purchases database.
+The integration worktree runs all three profiles from one application checkout. Each process listens on its own loopback port and uses a separate purchases database. The tagged architectures, historical results and the legacy runner remain in the original worktrees.
 
-| Worktree | Port | Calls for a receipt with classifiable products |
-| --- | --- | --- |
-| `arch-flash-single` | 8101 | One Gemini 3.1 Flash-Lite interaction with the image and a combined schema |
-| `arch-flash-two-calls` | 8102 | Flash-Lite with the image, followed by Flash-Lite with normalized names |
-| `arch-flash-decision` | 8103 | Flash-Lite with the image, followed by Gemini Decision 1 with normalized names |
+| Profile | Strategy | Port | Google model bindings |
+| --- | --- | --- | --- |
+| `flash-single` | `combined` | 8111 | Flash-Lite for the combined image request |
+| `flash-two-calls` | `split_structured` | 8112 | Flash-Lite for image extraction and Flash-Lite for structured text classification |
+| `flash-decision` | `split_choice` | 8113 | Flash-Lite for image extraction and Decision 1 for text classification |
 
-The runner fingerprints the uploaded image, and the backend verifies the same byte digest in the correlated visual trace. Classifiers in the split pipelines receive the extracted names. Reviewed annotations are used by the evaluator after the HTTP response. All architectures reuse the current SmartPrint catalog. Architecture commits, active model IDs, provider-reported model versions when available, prompt hashes, catalog, dataset digest, inference settings, and prices are preserved per experiment.
+The runner sends raw image bytes to `POST /api/photos` and checks the correlated image hash. It also checks the configured strategy, provider and model for each stage against startup metadata and provider traces. Reviewed annotations are used after the HTTP response. Snapshots retain the checkout commit, stage bindings, prompt hashes, catalog, dataset and prices.
 
-## Set up the worktrees
+## Set up the integration worktree
 
-With the four branches available locally, run the following from the base Git checkout and then open the `benchmarking` directory in an editor.
+From the repository checkout, add the integration branch as a worktree if needed. Install the requirements in that checkout.
 
 ```powershell
 $lab = Join-Path (Split-Path (git rev-parse --show-toplevel)) 'SmartPrint-lab'
-New-Item -ItemType Directory -Force $lab | Out-Null
-git worktree add (Join-Path $lab 'benchmarking') benchmarking
-git worktree add (Join-Path $lab 'arch-flash-single') benchmark/flash-single
-git worktree add (Join-Path $lab 'arch-flash-two-calls') benchmark/flash-two-calls
-git worktree add (Join-Path $lab 'arch-flash-decision') benchmark/flash-decision
-Set-Location (Join-Path $lab 'benchmarking')
+git worktree add (Join-Path $lab 'provider-decoupling') integration/provider-decoupling
+Set-Location (Join-Path $lab 'provider-decoupling')
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-On Linux or macOS use `.venv/bin/python` in place of `.\.venv\Scripts\python.exe`. The three architecture worktrees must be clean. The launcher passes the commit to each process, and the runner checks the returned service version before sending an image. `config.yaml` defines paths, endpoints, timeouts, retry status codes and concurrency levels. Add another instrumented service by extending the configuration with its branch, worktree, base URL, endpoint paths, and maximum model calls per ticket.
+On Linux or macOS use `.venv/bin/python`. The checkout must be clean when running managed services. Configure profiles in `config.yaml` or pass `--config` before the CLI command to use another file. Each profile declares `strategy`, `image.provider` and `image.model`. Split profiles additionally declare `classification.provider` and `classification.model`. The launcher passes the profile to the service as `SMARTPRINT_AI_PROFILE` and the runner derives the maximum calls from the configured stages.
+
+Only the Google adapter is installed. The configuration accepts Google, OpenAI, Anthropic and xAI identifiers; startup requires an installed adapter for every selected stage and rejects incompatible capabilities. Google uses `GEMINI_API_KEY`. Rates can be keyed by `provider/model`. Existing unqualified Google rates remain supported.
 
 ## Import and review data
 
@@ -45,7 +43,7 @@ Put development and test originals in separate imports using `--split developmen
 
 ## Run and inspect
 
-Use the central directory in each terminal. Set `GEMINI_API_KEY` in the service terminal. The following PowerShell sequence reads the key with masked input and passes it via the environment.
+Use the integration directory in each terminal. Set `GEMINI_API_KEY` in the service terminal. The following PowerShell sequence reads the key with masked input and passes it via the environment.
 
 ```powershell
 $geminiSecret = Read-Host 'Gemini API key' -AsSecureString
@@ -56,7 +54,7 @@ $env:GEMINI_API_KEY = [System.Net.NetworkCredential]::new('', $geminiSecret).Pas
 From a second terminal, preview request volume and cost, then run a sequential measurement or a separate load experiment.
 
 ```powershell
-Set-Location (Join-Path $env:USERPROFILE 'SmartPrint-lab\benchmarking')
+Set-Location (Join-Path $env:USERPROFILE 'SmartPrint-lab\provider-decoupling')
 .\.venv\Scripts\python.exe -m benchmarks plan --architectures all --repetitions 5
 .\.venv\Scripts\python.exe -m benchmarks run --architectures all --repetitions 5 --seed 42
 .\.venv\Scripts\python.exe -m benchmarks run --architectures all --mode load --concurrency 10 --repetitions 5
@@ -103,7 +101,7 @@ The original Spanish receipt experiment is
 | `benchmark-baseline/2026-12-07/flash-two-calls` | `599ffe1e41b3f85d80dc53d3a8207fbfc24cd33c` |
 | `benchmark-baseline/2026-12-07/flash-decision` | `5b270f1a734fa578506924672cbf4357d0b8bd79` |
 
-Run replay with a new output directory. It joins annotations by image SHA-256, opens the source benchmark database read-only, and requires one terminal attempt for every original run. It writes the per-ticket scores to a separate SQLite database and saves a JSON report plus an exact copy of the ground truth. The report identifies the source plan and attempts, the ground-truth version by content hash, and the evaluator by version, source hashes and runtime. It does not import the new scores into the legacy dashboard or use the legacy in-place `benchmarks evaluate` command.
+Run the historical replay from the original benchmarking worktree with a new output directory. It joins annotations by image SHA-256, opens the source benchmark database read-only, and requires one terminal attempt for every original run. It writes the per-ticket scores to a separate SQLite database and saves a JSON report plus an exact copy of the ground truth. The report identifies the source plan and attempts, the ground-truth version by content hash, and the evaluator by version, source hashes and runtime. It does not import the new scores into the legacy dashboard or use the legacy in-place `benchmarks evaluate` command.
 
 ```powershell
 .\.venv\Scripts\python.exe -m benchmarks.replay `

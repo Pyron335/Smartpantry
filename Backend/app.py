@@ -17,12 +17,9 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel, computed_field
 
-from ai import DEFAULT_GEMINI_MODEL, configured_processor, gemini_extraction_model
+from ai import configured_runtime
 from ai.contracts import ReceiptExtractionError, ReceiptItem, Ticket
-from ai.decision import DECISION_MODEL, DECISION_PROMPT_HASH
-from ai.gemini import CLASSIFICATION_PROMPT, COMBINED_PROMPT, EXTRACTION_PROMPT
 from ai.processor import ReceiptPipeline
-from ai.variant import DEFAULT_VARIANT
 from benchmark_trace import PROCESS_STARTED_NS, RUNTIME_ID, TRACE_ID, ReceiptTraceMiddleware, fingerprint, phase
 from catalog import CATEGORIES, Category
 from database import (
@@ -63,11 +60,12 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         Lets FastAPI serve requests until shutdown closes the adapter.
     """
     database_path = Path(getenv("SMARTPRINT_DATABASE_PATH") or DEFAULT_DATABASE_PATH).resolve()
-    async with configured_processor() as processor:
+    async with configured_runtime() as runtime:
         await run_in_threadpool(initialize_database, database_path)
         application.state.database_path = database_path
-        application.state.receipt_processor = processor
+        application.state.receipt_processor = runtime.processor
         if TRACE_DIR:
+            application.state.benchmark_pipeline = runtime.metadata
             Path(TRACE_DIR).mkdir(parents=True, exist_ok=True)
             started = getenv("SMARTPRINT_BENCHMARK_SPAWN_NS", "")
             application.state.benchmark_startup_ns = perf_counter_ns() - (int(started) if started.isdecimal() else PROCESS_STARTED_NS)
@@ -82,22 +80,9 @@ if TRACE_DIR:
     @app.get("/api/benchmark/meta", include_in_schema=False)
     def benchmark_metadata(request: Request) -> dict:
         """Describe the running pipeline without issuing a provider request."""
-        variant = getenv("SMARTPRINT_GEMINI_VARIANT", "").strip() or DEFAULT_VARIANT
-        models = {"image": gemini_extraction_model()}
-        prompts = [COMBINED_PROMPT] if variant == "flash-single" else [EXTRACTION_PROMPT]
-        if variant == "flash-two-calls":
-            models["classification"] = getenv("SMARTPRINT_GEMINI_CLASSIFICATION_MODEL", "").strip() or DEFAULT_GEMINI_MODEL
-            prompts.append(CLASSIFICATION_PROMPT)
-        if variant == "flash-decision":
-            models["classification"] = DECISION_MODEL
-            prompts.append(DECISION_PROMPT_HASH)
-        return {"variant": variant, "models": models, "prompt_sha256": fingerprint(prompts),
-                "catalog_sha256": fingerprint(CATEGORIES), "runtime_id": RUNTIME_ID,
-                "startup_ns": request.app.state.benchmark_startup_ns, "pid": getpid(),
-                "commit": getenv("SMARTPRINT_BENCHMARK_COMMIT"),
-                "provider": getenv("SMARTPRINT_AI_PROVIDER", "none"),
-                "inference": {"stage_timeout_seconds": 30, "temperature": None, "store_interactions": False,
-                              "image_normalization": "browser", "image_compression": "browser"}}
+        return {**request.app.state.benchmark_pipeline, "catalog_sha256": fingerprint(CATEGORIES),
+                "runtime_id": RUNTIME_ID, "startup_ns": request.app.state.benchmark_startup_ns, "pid": getpid(),
+                "commit": getenv("SMARTPRINT_BENCHMARK_COMMIT")}
 
     @app.get("/api/benchmark/traces/{correlation}", include_in_schema=False)
     def benchmark_trace(correlation: str) -> FileResponse:

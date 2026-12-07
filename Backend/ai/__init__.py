@@ -1,70 +1,89 @@
-"""Connect the configured AI adapters to the receipt processor."""
+"""Compose provider-independent receipt strategies from a startup profile."""
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Mapping
+from contextlib import AsyncExitStack, asynccontextmanager
+from dataclasses import dataclass
 from os import getenv
 
-from httpx2 import AsyncClient
+from ai_settings import AIProfile, ProviderName
+from benchmark_trace import fingerprint
 
-from .decision import GeminiDecisionClassifier
-from .gemini import GeminiCombinedProcessor, GeminiProductClassifier, GeminiReceiptExtractor, open_gemini_client
-from .processor import ReceiptPipeline, ReceiptProcessor
-from .variant import DEFAULT_VARIANT
-
-
-DEFAULT_GEMINI_MODEL = "gemini-3.1-flash-lite"
-GEMINI_VARIANTS = ("flash-single", "flash-two-calls", "flash-decision")
+from .google import GoogleProvider, legacy_google_profile
+from .processor import CombinedReceiptProcessor, ReceiptPipeline, ReceiptProcessor, STAGE_TIMEOUT_SECONDS
+from .provider import Provider
 
 
-def gemini_extraction_model() -> str:
-    """Resolve the extraction model from its override, the legacy setting, or the default."""
-    return (
-        getenv("SMARTPRINT_GEMINI_EXTRACTION_MODEL", "").strip()
-        or getenv("SMARTPRINT_GEMINI_MODEL", "").strip()
-        or DEFAULT_GEMINI_MODEL
-    )
+PROVIDERS: Mapping[ProviderName, Provider] = {"google": GoogleProvider()}
 
 
-def build_gemini_processor(
-    client: AsyncClient,
-    variant: str,
-    extraction_model: str = DEFAULT_GEMINI_MODEL,
-    classification_model: str = DEFAULT_GEMINI_MODEL,
-) -> ReceiptPipeline:
-    """Construct the same pipeline for the upload API and benchmark runner."""
-    if variant == "flash-single":
-        return GeminiCombinedProcessor(client, extraction_model)
-    extractor = GeminiReceiptExtractor(client, extraction_model)
-    if variant == "flash-two-calls":
-        return ReceiptProcessor(extractor, GeminiProductClassifier(client, classification_model))
-    if variant == "flash-decision":
-        return ReceiptProcessor(extractor, GeminiDecisionClassifier(client))
-    raise ValueError(f"Unknown Gemini pipeline {variant!r}. Expected one of {', '.join(GEMINI_VARIANTS)}.")
+@dataclass(frozen=True)
+class ReceiptRuntime:
+    processor: ReceiptPipeline | None
+    metadata: dict
+
+
+def configured_profile() -> tuple[AIProfile | None, str | None]:
+    """Resolve explicit per-stage selection, falling back to existing Gemini settings."""
+    if raw := getenv("SMARTPRINT_AI_PROFILE", "").strip():
+        return AIProfile.model_validate_json(raw), None
+    provider = getenv("SMARTPRINT_AI_PROVIDER", "none").strip().lower()
+    if provider == "none":
+        return None, None
+    if provider not in {"gemini", "google"}:
+        raise ValueError("Set SMARTPRINT_AI_PROFILE to select a provider and model by stage.")
+    return legacy_google_profile()
 
 
 @asynccontextmanager
-async def configured_processor() -> AsyncIterator[ReceiptPipeline | None]:
-    """Yield a processor sharing one Gemini client, or None in photo validation mode."""
-    provider = getenv("SMARTPRINT_AI_PROVIDER", "none").strip().lower()
-    if provider == "none":
-        yield None
+async def open_runtime(profile: AIProfile, providers: Mapping[ProviderName, Provider],
+                       legacy_variant: str | None = None) -> AsyncIterator[ReceiptRuntime]:
+    """Check all stage bindings before opening one session per selected provider."""
+    stages = profile.stages()
+    adapters = {}
+    for stage, binding in stages.items():
+        adapter = providers.get(binding.provider)
+        if adapter is None:
+            raise ValueError(f"Provider {binding.provider!r} has no installed adapter.")
+        adapter.validate(stage, binding.model)
+        adapters[binding.provider] = adapter
+
+    metadata: dict = {
+        "variant": legacy_variant or profile.strategy,
+        "provider": "gemini" if legacy_variant else profile.provider(),
+        "models": profile.models(),
+        "prompt_sha256": fingerprint([adapters[binding.provider].prompt_signature(stage)
+                                     for stage, binding in stages.items()]),
+        "inference": {"stage_timeout_seconds": STAGE_TIMEOUT_SECONDS,
+                      "image_normalization": "browser", "image_compression": "browser"},
+    }
+    if legacy_variant:
+        metadata["inference"].update(temperature=None, store_interactions=False)
+    else:
+        metadata["profile"] = profile.model_dump(mode="json")
+        metadata["inference"]["stages"] = {
+            stage: adapters[binding.provider].inference(stage) for stage, binding in stages.items()
+        }
+
+    async with AsyncExitStack() as stack:
+        sessions = {name: await stack.enter_async_context(adapter.open()) for name, adapter in adapters.items()}
+        image = sessions[profile.image.provider]
+        classifier = profile.classification
+        if classifier is None:
+            processor = CombinedReceiptProcessor(image.combined_extractor(profile.image.model))
+        else:
+            session = sessions[classifier.provider]
+            classify = (session.structured_classifier if profile.strategy == "split_structured"
+                        else session.choice_classifier)
+            processor = ReceiptProcessor(image.extractor(profile.image.model), classify(classifier.model))
+        yield ReceiptRuntime(processor, metadata)
+
+
+@asynccontextmanager
+async def configured_runtime() -> AsyncIterator[ReceiptRuntime]:
+    profile, legacy_variant = configured_profile()
+    if profile is None:
+        yield ReceiptRuntime(None, {"variant": "none", "provider": "none", "models": {},
+                                    "prompt_sha256": fingerprint([]), "inference": {}})
         return
-
-    if provider == "gemini":
-        api_key = getenv("GEMINI_API_KEY", "").strip()
-        if not api_key:
-            raise RuntimeError(
-                "GEMINI_API_KEY is missing from this process. "
-                "For local use, run python run_gemini.py to enter the key securely."
-            )
-
-        extraction_model = gemini_extraction_model()
-        classification_model = (
-            getenv("SMARTPRINT_GEMINI_CLASSIFICATION_MODEL", "").strip() or DEFAULT_GEMINI_MODEL
-        )
-        variant = getenv("SMARTPRINT_GEMINI_VARIANT", "").strip() or DEFAULT_VARIANT
-        async with open_gemini_client(api_key) as client:
-            yield build_gemini_processor(client, variant, extraction_model, classification_model)
-        return
-
-    raise RuntimeError("SMARTPRINT_AI_PROVIDER must be 'none' or 'gemini'.")
+    async with open_runtime(profile, PROVIDERS, legacy_variant) as runtime:
+        yield runtime

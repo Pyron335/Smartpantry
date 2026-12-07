@@ -125,12 +125,12 @@ def economic(rows: list[dict], attempts: list[dict], calls: list[dict], traced_i
                    and (response := json.loads(row["response"])).get("extraction") is not None)
     categories = defaultdict(list)
     for call in calls:
-        categories[(call["model"], call["stage"])].append(call)
+        categories[(call.get("provider", "google"), call["model"], call["stage"])].append(call)
     tokens = ("input_tokens", "output_tokens", "cached_tokens", "reasoning_tokens")
     breakdown = []
-    for (model, stage), items in categories.items():
+    for (provider, model, stage), items in categories.items():
         known_costs = [item["usd"] for item in items if item["usd"] is not None]
-        breakdown.append({"model": model, "stage": stage, "calls": len(items),
+        breakdown.append({"provider": provider, "model": model, "stage": stage, "calls": len(items),
                           "priced_calls": len(known_costs), "priced_usd": sum(known_costs) if known_costs else None,
                           "mean_usd_per_priced_call": ratio(sum(known_costs), len(known_costs)),
                           **{key: sum(item[key] for item in items if item[key] is not None)
