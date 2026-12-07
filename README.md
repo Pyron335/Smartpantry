@@ -11,7 +11,6 @@ See the [maintainer guide](#maintainer-guide) for how to change the code and the
 ```text
 Backend/
   app.py, run_gemini.py, requirements.txt
-  benchmark_receipts.py, receipt_benchmark_cases.py
   catalog.py, database.py
   ai/                     # Extraction, classification, and data contracts
   data/                   # Catalog and SQLite schema
@@ -27,7 +26,7 @@ Frontend/
       image-pipeline.js, config.js, receipt-api.js
     vendor/               # Local OpenCV.js installation
 tests/
-  test_extraction.py, test_processor.py, test_benchmark.py
+  test_extraction.py, test_processor.py
   scanner_browser.py
 ```
 
@@ -120,23 +119,7 @@ Use a sample receipt for the first live check. Google handles requests under its
 
 ## Benchmark the receipt pipelines
 
-Run the same suite from any benchmark branch. The first command uses fixtures and mocked HTTP responses to verify the runner. The second runs the pilot against Google, using `GEMINI_API_KEY` from the process or prompting for it with hidden input.
-
-```powershell
-$report = Join-Path $env:LOCALAPPDATA 'SmartPrint\benchmarks\live.json'
-.\.venv\Scripts\python.exe .\Backend\benchmark_receipts.py
-.\.venv\Scripts\python.exe .\Backend\benchmark_receipts.py --live --output $report
-```
-
-The default benchmark runs every pipeline once on eight synthetic Spanish receipts and one negative control, for nine visual requests per pipeline and up to 43 API requests in total. Cases include abbreviations, weighed items, repeated products, a discount, skew, faded print, an unreadable name, an item outside the taxonomy, and a longer receipt. Use `--variant` to select one pipeline and `--repeats` for repeated trials. Each pipeline uses the same labelled cases, exact image bytes, and pinned provider models. Trial order rotates across images and repetitions. The runner exercises the application's receipt processor without writing to SQLite or invoking the browser scanner.
-
-Before each visual request is sent, the runner decodes the inline image and verifies that the bytes match the expected PNG by SHA-256. The visual input contains one image and a fixed instruction to read it. Reference labels and receipt transcriptions stay outside the visual request. In each split pipeline the subsequent classification request receives text from the image extraction stage. The report records the input kind, image MIME type, and checked image digest for each visual call.
-
-- **Latency.** The pipeline timer measures from receipt processing to a validated ticket or failure. Each HTTP timer measures from request dispatch through reading the response body. The report includes medians, nearest-rank p95, and sample counts. With nine cases, p95 is the slowest sample, so it describes this benchmark run only.
-- **Cost.** The report estimates USD from the token usage returned by each API and the published standard paid-tier rates. It includes thinking tokens and discounts cached Flash-Lite input when reported. Samples without sufficient metadata have an unknown cost. The estimate can differ from the actual bill, including on the free tier. [Gemini API pricing](https://aistudio.google.com/docs/pricing)
-- **Quality.** The report scores line precision, recall and F1, quantity/weight/total accuracy, date/store accuracy, and correct taxonomy leaf IDs. Names match against the labelled names and aliases after case, accent and whitespace normalization. Classification accuracy across all expected lines penalizes missed extraction. Accuracy on matched lines and correct abstention help assess classification on products the image model recognized. The small synthetic suite is a smoke test for model quality. For a production comparison, expand the labelled suite to representative photos and increase repetitions.
-
-Use the JSON output to inspect the summary per variant and each call's model, endpoint, HTTP status, token usage, latency, cost estimate, and corresponding quality metrics. The benchmark exits with status 1 when any ticket fails or a split classification is incomplete, and still writes the report.
+Use the central runner and dataset in the `benchmarking` branch. It starts this architecture as an isolated service and measures its normal `POST /api/photos` route. Correlated trace endpoints are enabled only by `SMARTPRINT_BENCHMARK_TRACE_DIR`; keep the benchmark services bound to the local interface.
 
 ## Local database
 
