@@ -105,6 +105,8 @@ class ReceiptTraceMiddleware:
         self.ordinal += 1
         trace = {"id": correlation, "runtime_id": RUNTIME_ID, "ordinal": self.ordinal,
                  "started_ns": perf_counter_ns(), "spans": []}
+        state = getattr(scope.get("app"), "state", None)
+        trace["startup_ns"] = getattr(state, "benchmark_startup_ns", None)
         token = CURRENT.set(trace)
 
         async def traced_send(message):

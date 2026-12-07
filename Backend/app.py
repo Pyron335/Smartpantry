@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import date
 from io import BytesIO
-from os import getenv
+from os import getenv, getpid
 from pathlib import Path
 from sqlite3 import Error as SQLiteError
 from time import perf_counter_ns
@@ -69,7 +69,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         application.state.receipt_processor = processor
         if TRACE_DIR:
             Path(TRACE_DIR).mkdir(parents=True, exist_ok=True)
-            application.state.benchmark_startup_ns = perf_counter_ns() - PROCESS_STARTED_NS
+            started = getenv("SMARTPRINT_BENCHMARK_SPAWN_NS", "")
+            application.state.benchmark_startup_ns = perf_counter_ns() - (int(started) if started.isdecimal() else PROCESS_STARTED_NS)
         yield
 
 
@@ -92,7 +93,8 @@ if TRACE_DIR:
             prompts.append(DECISION_PROMPT_HASH)
         return {"variant": variant, "models": models, "prompt_sha256": fingerprint(prompts),
                 "catalog_sha256": fingerprint(CATEGORIES), "runtime_id": RUNTIME_ID,
-                "startup_ns": request.app.state.benchmark_startup_ns,
+                "startup_ns": request.app.state.benchmark_startup_ns, "pid": getpid(),
+                "commit": getenv("SMARTPRINT_BENCHMARK_COMMIT"),
                 "provider": getenv("SMARTPRINT_AI_PROVIDER", "none"),
                 "inference": {"stage_timeout_seconds": 30, "temperature": None, "store_interactions": False,
                               "image_normalization": "browser", "image_compression": "browser"}}
