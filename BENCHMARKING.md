@@ -75,6 +75,11 @@ Use the experiment ID printed by `run` to inspect progress, continue a partial e
 
 SQLite results go to `storage/benchmark.sqlite3`. Central traces and outcomes are committed incrementally per attempt. Service logs, purchase drafts, and temporary trace files live in `storage/services/`. The private dataset and storage directories are ignored by Git. Exports can contain receipt data and should stay in a private location.
 
+## Dashboard
+
+Overview opens on real, completed runs. The sidebar can read multiple local benchmark databases and select a baseline. To view a database outside the discovered storage directories, enter its path in the SQLite field. Select a historical evaluation independently for each experiment. Custom reevaluations require the adjacent ground_truth.json snapshot. The dashboard verifies the plan, source attempts, evaluation version and image identities before attaching scores. It opens SQLite in read-only mode and invalidates its cache when a database, WAL or reference snapshot changes.
+
+Performance separates final results, HTTP attempts, backend spans and provider calls. Accuracy separates complete, partial and legacy unclassified reference coverage. Economics displays estimated USD using the experiment rate card. The Experiment Explorer checks the image digest and shows the HTTP response preserved in SQLite, evaluation evidence and configuration. PNG and SVG are available in the Plotly toolbar, with CSVs next to the underlying data. Keep the server on loopback when inspecting private datasets.
 ## Run the OpenAI profiles
 
 `config.openai.yaml` selects `Llm-One-Call-openai`, `Llm-Two-Calls-openai` and `Llm-Decision-Call-openai` on ports 8121–8123 and writes their results to `storage/benchmark-openai.sqlite3`. Their profile YAML files are in `Backend/ai/providers/openai/profiles/`. Google remains the default when you omit `--config`.
@@ -136,7 +141,7 @@ The original Spanish receipt experiment is
 | `benchmark-baseline/2026-12-07/flash-two-calls` | `599ffe1e41b3f85d80dc53d3a8207fbfc24cd33c` |
 | `benchmark-baseline/2026-12-07/flash-decision` | `5b270f1a734fa578506924672cbf4357d0b8bd79` |
 
-Run the historical replay from the original benchmarking worktree with a new output directory. It joins annotations by image SHA-256, opens the source benchmark database read-only, and requires one terminal attempt for every original run. It writes the per-ticket scores to a separate SQLite database and saves a JSON report plus an exact copy of the ground truth. The report identifies the source plan and attempts, the ground-truth version by content hash, and the evaluator by version, source hashes and runtime. It does not import the new scores into the legacy dashboard or use the legacy in-place `benchmarks evaluate` command.
+Run the historical replay from the original benchmarking worktree with a new output directory. It joins annotations by image SHA-256, opens the source benchmark database read-only, and requires one terminal attempt for every original run. It writes the per-ticket scores to a separate SQLite database and saves a JSON report plus an exact copy of the ground truth. The report identifies the source plan and attempts, the ground-truth version by content hash, and the evaluator by version, source hashes and runtime. The replay leaves the source SQLite unchanged. The dashboard can attach the independent scores directly.
 
 ```powershell
 .\.venv\Scripts\python.exe -m benchmarks.replay `

@@ -143,4 +143,14 @@ def test_http_pipeline_traces_resume_load_and_dashboard(workspace, monkeypatch):
     app.sidebar.radio[0].set_value("mock")
     app.run()
     assert not app.exception
-    assert len(app.tabs) == 6
+    navigation = app.radio(key="benchmark-page")
+    assert len(navigation.options) == 8
+    for page in navigation.options:
+        app.radio(key="benchmark-page").set_value(page).run()
+        assert not app.exception, page
+    app.radio(key="benchmark-page").set_value("Reliability").run()
+    app.sidebar.multiselect(key="benchmark-modes").set_value(["load"]).run()
+    assert not app.exception
+    app.radio(key="reliability-view").set_value("Carga y concurrencia").run()
+    assert not app.exception
+    assert len(app.get("plotly_chart")) == 2
