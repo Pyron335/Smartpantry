@@ -8,7 +8,9 @@ import json
 
 from httpx2 import AsyncClient, HTTPStatusError, RequestError, Response, TimeoutException
 from pydantic import BaseModel
+from pydantic import ValidationError
 
+from benchmark_trace import image_input, phase, provider_post, provider_usage
 from catalog import CATEGORIES
 
 from .contracts import (
@@ -152,13 +154,16 @@ async def _structured_response[Output: BaseModel](
     instruction: str,
     content: str | list[dict[str, str]],
     output_model: type[Output],
+    stage: str,
 ) -> Output:
     """Send an independent interaction and validate its structured output."""
     try:
-        response = await client.post(
+        response, call = await provider_post(
+            client,
             "interactions",
             headers={"Api-Revision": "2026-05-20"},
-            json={
+            stage=stage,
+            payload={
                 "model": model,
                 "system_instruction": instruction,
                 "input": content,
@@ -182,17 +187,26 @@ async def _structured_response[Output: BaseModel](
         ) from error
 
     try:
-        interaction = response.json()
-        if interaction["status"] != "completed":
-            raise ReceiptExtractionError("Gemini did not complete the interaction.")
-        output = "".join(
-            part["text"]
-            for step in interaction["steps"]
-            if step["type"] == "model_output"
-            for part in step["content"]
-            if part["type"] == "text"
-        )
-        return output_model.model_validate_json(output, strict=True)
+        with phase("json_validation", stage=stage) as validation:
+            interaction = response.json()
+            provider_usage(call, interaction)
+            if interaction["status"] != "completed":
+                raise ReceiptExtractionError("Gemini did not complete the interaction.")
+            output = "".join(
+                part["text"]
+                for step in interaction["steps"]
+                if step["type"] == "model_output"
+                for part in step["content"]
+                if part["type"] == "text"
+            )
+            try:
+                result = output_model.model_validate_json(output, strict=True)
+            except ValidationError as error:
+                validation["json_valid"] = all(issue["type"] != "json_invalid" for issue in error.errors())
+                validation["schema_valid"] = False
+                raise
+            validation.update(json_valid=True, schema_valid=True)
+            return result
     except (KeyError, TypeError, ValueError) as error:
         raise ReceiptExtractionError(
             "Gemini returned invalid structured data.",
@@ -205,10 +219,12 @@ RECEIPT_IMAGE_INSTRUCTION = "Read this purchase receipt and return the fields in
 
 def _receipt_content(image: bytes, media_type: str) -> list[dict[str, str]]:
     """Build the same inline image input for both visual strategies."""
-    return [
-        {"type": "text", "text": RECEIPT_IMAGE_INSTRUCTION},
-        {"type": "image", "data": b64encode(image).decode("ascii"), "mime_type": media_type},
-    ]
+    with phase("image_base64_encoding"):
+        image_input(image, media_type)
+        return [
+            {"type": "text", "text": RECEIPT_IMAGE_INSTRUCTION},
+            {"type": "image", "data": b64encode(image).decode("ascii"), "mime_type": media_type},
+        ]
 
 
 class GeminiCombinedProcessor:
@@ -221,10 +237,11 @@ class GeminiCombinedProcessor:
 
     async def process(self, image: bytes, media_type: str) -> ProcessedReceipt:
         """Validate the complete ticket and propagate provider failures to the caller."""
-        async with timeout(STAGE_TIMEOUT_SECONDS):
-            ticket = await _structured_response(
-                self._client, self._model, COMBINED_PROMPT, _receipt_content(image, media_type), Ticket
-            )
+        with phase("combined"):
+            async with timeout(STAGE_TIMEOUT_SECONDS):
+                ticket = await _structured_response(
+                    self._client, self._model, COMBINED_PROMPT, _receipt_content(image, media_type), Ticket, "combined"
+                )
         return ProcessedReceipt(ticket=ticket, classification_incomplete=False)
 
 
@@ -239,7 +256,7 @@ class GeminiReceiptExtractor:
     async def extract(self, image: bytes, media_type: str) -> ExtractedReceipt:
         """Send validated image bytes with extraction instructions and validate the JSON."""
         return await _structured_response(
-            self._client, self._model, EXTRACTION_PROMPT, _receipt_content(image, media_type), ExtractedReceipt
+            self._client, self._model, EXTRACTION_PROMPT, _receipt_content(image, media_type), ExtractedReceipt, "extraction"
         )
 
 
@@ -255,7 +272,7 @@ class GeminiProductClassifier:
         """Send normalized names and line IDs in one stateless text interaction."""
         content = json.dumps({"products": list(products)}, ensure_ascii=False, separators=(",", ":"))
         result = await _structured_response(
-            self._client, self._model, CLASSIFICATION_PROMPT, content, ClassificationBatch
+            self._client, self._model, CLASSIFICATION_PROMPT, content, ClassificationBatch, "classification"
         )
         return result.classifications
 
