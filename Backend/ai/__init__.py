@@ -10,12 +10,13 @@ from benchmark_trace import fingerprint
 
 from .processor import CombinedReceiptProcessor, ReceiptPipeline, ReceiptProcessor, STAGE_TIMEOUT_SECONDS
 from .provider import Provider
+from .providers.anthropic import AnthropicProvider
 from .providers.google import GoogleProvider
 from .providers.google.config import legacy_google_profile
 from .providers.openai import OpenAIProvider
 
 
-PROVIDERS: Mapping[ProviderName, Provider] = {"google": GoogleProvider(), "openai": OpenAIProvider()}
+PROVIDERS: Mapping[ProviderName, Provider] = {"google": GoogleProvider(), "openai": OpenAIProvider(), "anthropic": AnthropicProvider()}
 
 
 @dataclass(frozen=True)

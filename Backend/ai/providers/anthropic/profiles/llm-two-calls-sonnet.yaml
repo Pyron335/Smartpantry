@@ -1,0 +1,3 @@
+strategy: split_structured
+image: {provider: anthropic, model: claude-sonnet-5-5}
+classification: {provider: anthropic, model: claude-sonnet-5-5}

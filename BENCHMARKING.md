@@ -24,7 +24,7 @@ python -m venv .venv
 
 On Linux or macOS use `.venv/bin/python`. The checkout must be clean when running managed services. Configure profiles in `config.yaml` or pass `--config` before the CLI command to use another file. The benchmark profile names combine the architecture and provider. Google profile configurations live in `Backend/ai/providers/google/profiles/`, with one YAML file per strategy. The `profile` entry accepts an inline mapping or a YAML path relative to the main configuration file. Each profile declares `strategy`, `image.provider` and `image.model`. Split profiles additionally declare `classification.provider` and `classification.model`. The launcher passes the resolved profile to the service as `SMARTPRINT_AI_PROFILE` and the runner derives the maximum calls from the configured stages.
 
-Google and OpenAI are the installed adapters. Startup validates that every selected stage has an installed adapter with compatible capabilities. Google uses `GEMINI_API_KEY`. Rates can be keyed by `provider/model`. Existing unqualified Google rates remain supported.
+Google, OpenAI and Anthropic are the installed adapters. Startup validates that every selected stage has an installed adapter with compatible capabilities. Google uses `GEMINI_API_KEY`. Rates can be keyed by `provider/model`. Existing unqualified Google rates remain supported.
 
 ## Import and review data
 
@@ -89,6 +89,26 @@ Set `OPENAI_API_KEY` in the service terminal. The `plan` command reads the bench
 ```
 
 Decisions supports up to 400 named product lines per request. Above the limit, the pipeline keeps the visual extraction and marks classification incomplete. The Responses profiles use strict Structured Outputs and `store: false`. [Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs) · [Decisions request limits](https://developers.openai.com/api/reference/resources/decisions/methods/create)
+
+## Run Claude and mixed-provider profiles
+
+`config.anthropic.yaml` includes one profile per strategy for both `claude-haiku-5-5` and `claude-sonnet-5-5`. Their profile YAML files are in `Backend/ai/providers/anthropic/profiles/`. Set `ANTHROPIC_API_KEY` for the Claude service. The Enum strategy uses the same Messages endpoint as every other Claude stage and constrains `subcategory_id` to an assignable catalog ID or `null`.
+
+Keep the strategy and change the provider and model of each binding in the profile. For example, this profile extracts with Haiku and classifies with Sonnet using Enum. Swapping the two model IDs reverses the order. Replacing either binding with a compatible Google or OpenAI binding mixes providers. A mixed process needs the credentials for both selected providers.
+
+```yaml
+strategy: split_choice
+image: {provider: anthropic, model: claude-haiku-5-5}
+classification: {provider: anthropic, model: claude-sonnet-5-5}
+```
+
+Reference the YAML from an architecture entry's `profile` in your benchmark config. Keep a distinct architecture name and loopback port for each profile being compared. The planner and runner reuse the existing tracing and evaluator.
+
+```powershell
+.\.venv\Scripts\python.exe -m benchmarks --config config.anthropic.yaml plan --architectures all --limit 1
+```
+
+Claude profiles use each model's default effort. The adapter sends the original image bytes and enforces Claude's 10 MB limit on the base64-encoded image, equivalent to 7,500,000 raw bytes. The benchmark records usage by call. Claude pricing is unconfigured in the rate card. [Messages API](https://platform.claude.com/docs/en/api/messages/create) · [Claude structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs) · [Image limits](https://platform.claude.com/docs/en/build-with-claude/vision)
 
 ## Interpret results
 

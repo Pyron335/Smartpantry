@@ -35,10 +35,10 @@ def free_port():
         return sock.getsockname()[1]
 
 
-@pytest.fixture(params=["google", "openai"])
+@pytest.fixture(params=["google", "openai", "anthropic"])
 def workspace(tmp_path, request):
-    """Start all three real services with private databases and a mocked provider."""
-    config_name = "config.yaml" if request.param == "google" else "config.openai.yaml"
+    """Start each configured service with private databases and a mocked provider."""
+    config_name = "config.yaml" if request.param == "google" else f"config.{request.param}.yaml"
     config = Config.load(ROOT / config_name)
     if not all(spec.worktree.is_dir() for spec in config.architectures.values()):
         pytest.skip("Integration requires the configured instrumented Git checkout.")
@@ -58,6 +58,7 @@ def workspace(tmp_path, request):
             spec.base_url = HttpUrl(f"http://127.0.0.1:{port}")
             child_env = service_environment(spec, environ)
             child_env.update(GEMINI_API_KEY="mock-provider-only", OPENAI_API_KEY="mock-openai-only",
+                             ANTHROPIC_API_KEY="mock-anthropic-only",
                              SMARTPRINT_DATABASE_PATH=str(tmp_path / f"{name}-drafts.sqlite3"),
                              SMARTPRINT_BENCHMARK_TRACE_DIR=str(tmp_path / name),
                              SMARTPRINT_BENCHMARK_COMMIT=git_version(spec.worktree, spec.branch),
@@ -91,6 +92,7 @@ def settings(config, mode="latency", concurrency=1):
 
 def test_http_pipeline_traces_resume_load_and_dashboard(workspace, monkeypatch):
     config, provider = workspace
+    trial_count = 2 * len(config.architectures)
     import benchmarks.runner as runner
     original = runner.perform_trial
 
@@ -105,29 +107,34 @@ def test_http_pipeline_traces_resume_load_and_dashboard(workspace, monkeypatch):
         assert store.progress("mock-latency")["complete"] == 1
         monkeypatch.setattr(runner, "perform_trial", original)
         result = asyncio.run(execute("mock-latency", settings(config), config, store))
-        assert result["complete"] == 6
-        assert len(store.all_attempts("mock-latency")) == 6
+        assert result["complete"] == trial_count
+        assert len(store.all_attempts("mock-latency")) == trial_count
         calls = store.provider_calls("mock-latency")
-        assert len(calls) == 10
+        assert len(calls) == 2 * sum(sum(spec.call_budget().values()) for spec in config.architectures.values())
         assert {row["provider"] for row in calls} == {provider}
         recorded = {row["architecture"]: json.loads(row["version_json"])["profile"]
                     for row in store.result_rows("mock-latency")}
         assert recorded == {name: spec.profile.model_dump(mode="json") for name, spec in config.architectures.items()}
-        assert {row["architecture"] for row in calls if row["endpoint"] == "decisions"} == {f"Llm-Decision-Call-{provider}"}
-        assert sum(row["input_kind"] == "image" for row in calls) == 6
+        decision_profiles = {f"Llm-Decision-Call-{provider}"} if provider != "anthropic" else set()
+        assert {row["architecture"] for row in calls if row["endpoint"] == "decisions"} == decision_profiles
+        assert sum(row["input_kind"] == "image" for row in calls) == trial_count
         assert all((row["usd"] is not None) == (provider == "google") for row in calls)
         if provider == "openai":
             assert {row["endpoint"] for row in calls} == {"responses", "decisions"}
             assert all(row["input_tokens"] == 640 and row["cached_tokens"] == 0 for row in calls)
+        if provider == "anthropic":
+            assert {row["endpoint"] for row in calls} == {"messages"}
+            assert all(row["input_tokens"] == 600 and row["cached_tokens"] == 80 for row in calls)
+            assert all(row["output_tokens"] == 40 and row["reasoning_tokens"] == 5 for row in calls)
         assert all(row["http_status"] == 200 for row in calls)
-        assert reevaluate(store, "mock-latency") == 6
+        assert reevaluate(store, "mock-latency") == trial_count
         summary = summarize(store, "mock-latency")
         assert all(row["accuracy"]["perfect_receipt_rate"] == 1 for row in summary.values())
         assert all(row["performance"]["startup_ms"]["samples"] == 1 for row in summary.values())
         assert all(row["reliability"]["consistency"]["rate"] == 1 for row in summary.values())
         assert all(row["reliability"]["provider_schema_compliance"]["rate"] == 1 for row in summary.values())
-        assert asyncio.run(execute("mock-load", settings(config, "load", 5), config, store))["complete"] == 6
-        assert len(store.rows("SELECT * FROM resources WHERE experiment='mock-load'")) == 3
+        assert asyncio.run(execute("mock-load", settings(config, "load", 5), config, store))["complete"] == trial_count
+        assert len(store.rows("SELECT * FROM resources WHERE experiment='mock-load'")) == len(config.architectures)
 
     # Initialize the plotting stack before the first Streamlit script thread on Windows.
     import_module("plotly.express")

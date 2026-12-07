@@ -1,4 +1,4 @@
-"""Start the real architecture with in-process mocks for Google and OpenAI."""
+"""Start the real architecture with in-process mocks for the configured providers."""
 
 from functools import partial
 import json
@@ -8,7 +8,9 @@ import sys
 from httpx2 import AsyncClient, MockTransport, Response
 import uvicorn
 
-sys.path.insert(0, str(Path.cwd() / "Backend"))
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path.cwd() / "Backend"))
+from ai.providers.anthropic import client as anthropic_client
 from ai.providers.google import gemini
 from ai.providers.openai import client as openai_client
 
@@ -68,6 +70,39 @@ def openai_provider(request):
     ]})
 
 
-gemini.AsyncClient = partial(AsyncClient, transport=MockTransport(provider))
-openai_client.AsyncClient = partial(AsyncClient, transport=MockTransport(openai_provider))
-uvicorn.run("app:app", host="127.0.0.1", port=int(sys.argv[1]), log_level="warning")
+
+def anthropic_provider(request):
+    """Simulate Claude Messages for both models and all structured output schemas."""
+    assert request.url.host == "api.anthropic.com" and request.url.path == "/v1/messages"
+    assert request.headers["authorization"] == "Bearer mock-anthropic-only"
+    assert request.headers["anthropic-version"] == "2026-10-21"
+    payload = json.loads(request.content)
+    assert payload["model"] in {"claude-haiku-5-5", "claude-sonnet-5-5"}
+    assert payload["max_tokens"] > 0
+    assert len(payload["messages"]) == 1
+    assert payload["output_config"]["format"]["type"] == "json_schema"
+    schema = payload["output_config"]["format"]["schema"]
+    content = payload["messages"][0]["content"]
+    if "classifications" in schema["properties"]:
+        assert isinstance(content, str)
+        assert json.loads(content)["products"] == [{"line_id": 0, "normalized_name": "Leche"}]
+        output = {"classifications": [{"line_id": 0, "subcategory_id": 72}]}
+    else:
+        assert sum(part["type"] == "image" and part["source"]["type"] == "base64" for part in content) == 1
+        item = {"normalized_name": "Leche", "quantity": 1, "weight_kg": None, "line_total": 1.10}
+        if "ReceiptItem" in schema["$defs"]:
+            item["subcategory_id"] = 72
+        output = {"purchase_date": "2026-12-01", "purchase_location": "Mercado de prueba", "items": [item]}
+    return Response(200, json={
+        "model": payload["model"], "stop_reason": "end_turn",
+        "content": [{"type": "thinking", "thinking": ""}, {"type": "text", "text": json.dumps(output)}],
+        "usage": {"input_tokens": 500, "cache_read_input_tokens": 80, "cache_creation_input_tokens": 20,
+                  "output_tokens": 40, "output_tokens_details": {"thinking_tokens": 5}},
+    })
+
+
+if __name__ == "__main__":
+    gemini.AsyncClient = partial(AsyncClient, transport=MockTransport(provider))
+    openai_client.AsyncClient = partial(AsyncClient, transport=MockTransport(openai_provider))
+    anthropic_client.AsyncClient = partial(AsyncClient, transport=MockTransport(anthropic_provider))
+    uvicorn.run("app:app", host="127.0.0.1", port=int(sys.argv[1]), log_level="warning")

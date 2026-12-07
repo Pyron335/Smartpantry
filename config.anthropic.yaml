@@ -1,0 +1,40 @@
+architectures:
+  Llm-One-Call-anthropic-haiku:
+    branch: integration/provider-decoupling
+    worktree: .
+    base_url: http://127.0.0.1:8131
+    profile: Backend/ai/providers/anthropic/profiles/llm-one-call-haiku.yaml
+  Llm-Two-Calls-anthropic-haiku:
+    branch: integration/provider-decoupling
+    worktree: .
+    base_url: http://127.0.0.1:8132
+    profile: Backend/ai/providers/anthropic/profiles/llm-two-calls-haiku.yaml
+  Llm-Decision-Call-anthropic-haiku:
+    branch: integration/provider-decoupling
+    worktree: .
+    base_url: http://127.0.0.1:8133
+    profile: Backend/ai/providers/anthropic/profiles/llm-decision-call-haiku.yaml
+  Llm-One-Call-anthropic-sonnet:
+    branch: integration/provider-decoupling
+    worktree: .
+    base_url: http://127.0.0.1:8134
+    profile: Backend/ai/providers/anthropic/profiles/llm-one-call-sonnet.yaml
+  Llm-Two-Calls-anthropic-sonnet:
+    branch: integration/provider-decoupling
+    worktree: .
+    base_url: http://127.0.0.1:8135
+    profile: Backend/ai/providers/anthropic/profiles/llm-two-calls-sonnet.yaml
+  Llm-Decision-Call-anthropic-sonnet:
+    branch: integration/provider-decoupling
+    worktree: .
+    base_url: http://127.0.0.1:8136
+    profile: Backend/ai/providers/anthropic/profiles/llm-decision-call-sonnet.yaml
+dataset: datasets/local/manifest.json
+database: storage/benchmark-anthropic.sqlite3
+pricing: prices.yaml
+timeout_seconds: 70
+trace_timeout_seconds: 2
+retries: 0
+retry_backoff_seconds: 1
+concurrency_levels: [1, 5, 10, 25, 50]
+name_similarity: 88

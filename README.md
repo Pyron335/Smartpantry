@@ -121,7 +121,7 @@ $env:SMARTPRINT_AI_PROFILE = '{"strategy":"split_structured","image":{"provider"
 
 Interactions use `store=false`. The split pipelines send temporary line IDs and normalized names to their text stage and merge assignments by ID in the original order. They skip the text request for empty receipts. Decision 1 also skips unnamed products. A failed text stage preserves the draft and marks classification incomplete. An explicit `null` leaves a product pending review. Each provider stage has a 30-second limit. [Gemini 3.1 Flash-Lite](https://aistudio.google.com/docs/models/gemini-3.1-flash-lite) · [Gemini Decisions API](https://aistudio.google.com/docs/decisions-api) · [Gemini Interactions API](https://aistudio.google.com/docs/interactions-overview)
 
-Provider adapters implement the capabilities in `Backend/ai/provider.py`. Their implementations and provider-specific configuration are grouped in `Backend/ai/providers/` and registered in `Backend/ai/__init__.py`. The Google benchmark profiles live in `Backend/ai/providers/google/profiles/`. The processor composes the adapters and owns timeouts, line merging and partial classification behavior. Each configured provider opens one session per application process. The installed adapters are Google and OpenAI.
+Provider adapters implement the capabilities in `Backend/ai/provider.py`. Their implementations and provider-specific configuration are grouped in `Backend/ai/providers/` and registered in `Backend/ai/__init__.py`. The Google benchmark profiles live in `Backend/ai/providers/google/profiles/`. The processor composes the adapters and owns timeouts, line merging and partial classification behavior. Each configured provider opens one session per application process. The installed adapters are Google, OpenAI and Anthropic.
 
 Use a sample receipt for the first live check. Google handles requests under its API terms. [Interactions data retention](https://aistudio.google.com/docs/interactions-overview#data-storage-retention) · [Gemini data use terms](https://aistudio.google.com/docs/terms)
 
@@ -137,6 +137,10 @@ $env:OPENAI_API_KEY = [System.Net.NetworkCredential]::new('', $openaiSecret).Pas
 $env:SMARTPRINT_AI_PROFILE = '{"strategy":"combined","image":{"provider":"openai","model":"gpt-5.4-mini-2026-03-17"}}'
 .\.venv\Scripts\python.exe -m uvicorn --app-dir Backend app:app --host 127.0.0.1 --port 8000
 ```
+
+## Anthropic
+
+Set `ANTHROPIC_API_KEY` and select a profile with `SMARTPRINT_AI_PROFILE`. Claude Haiku and Sonnet can each extract, classify or do both in a single request. A `split_choice` profile constrains Claude's classification with Enum. Each split profile selects a provider and model independently for the image and classification stages. [Claude benchmark profiles](BENCHMARKING.md#run-claude-and-mixed-provider-profiles)
 
 ## Benchmark the receipt pipelines
 

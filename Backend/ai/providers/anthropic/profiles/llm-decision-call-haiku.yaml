@@ -1,0 +1,3 @@
+strategy: split_choice
+image: {provider: anthropic, model: claude-haiku-5-5}
+classification: {provider: anthropic, model: claude-haiku-5-5}
