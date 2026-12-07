@@ -1,0 +1,3 @@
+strategy: split_structured
+image: {provider: google, model: gemini-3.1-flash-lite}
+classification: {provider: anthropic, model: claude-sonnet-5-5}

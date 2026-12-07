@@ -64,9 +64,12 @@ def record_usage(call: dict | None, envelope: dict) -> None:
         "uncached_input_tokens": usage.get("input_tokens"),
         "total_cached_tokens": usage.get("cache_read_input_tokens"),
         "cache_write_tokens": usage.get("cache_creation_input_tokens"),
+        "cache_write_extended_tokens": (cache_creation.get("ephemeral_1h_input_tokens")
+                                        if isinstance(cache_creation, dict) else None),
         "total_output_tokens": usage.get("output_tokens"),
     }
     details = usage.get("output_tokens_details")
+    cache_creation = usage.get("cache_creation")
     if isinstance(details, dict):
         fields["total_thought_tokens"] = details.get("thinking_tokens")
     tokens = {name: count for name, count in fields.items() if type(count) is int and count >= 0}

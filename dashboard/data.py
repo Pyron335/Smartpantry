@@ -52,7 +52,7 @@ class Snapshot(Store):
 def locations(configured):
     current = ROOT / "storage"
     historic = ROOT.parent / "benchmarking" / "storage"
-    recent = sorted({*current.glob("seven-fotos-*/benchmark-*.sqlite3"), *current.glob("benchmark-*.sqlite3")},
+    recent = sorted({*current.glob("*/benchmark-*.sqlite3"), *current.glob("benchmark-*.sqlite3")},
                     key=lambda path: path.stat().st_mtime_ns, reverse=True)
     databases = [*recent, Path(configured), historic / "benchmark.sqlite3"]
     replays = sorted({*current.rglob("evaluation.sqlite3"), *historic.glob("reevaluations/*/evaluation.sqlite3")})

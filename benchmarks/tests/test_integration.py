@@ -118,7 +118,7 @@ def test_http_pipeline_traces_resume_load_and_dashboard(workspace, monkeypatch):
         decision_profiles = {f"Llm-Decision-Call-{provider}"} if provider != "anthropic" else set()
         assert {row["architecture"] for row in calls if row["endpoint"] == "decisions"} == decision_profiles
         assert sum(row["input_kind"] == "image" for row in calls) == trial_count
-        assert all((row["usd"] is not None) == (provider == "google") for row in calls)
+        assert all(row["usd"] is not None for row in calls)
         if provider == "openai":
             assert {row["endpoint"] for row in calls} == {"responses", "decisions"}
             assert all(row["input_tokens"] == 640 and row["cached_tokens"] == 0 for row in calls)

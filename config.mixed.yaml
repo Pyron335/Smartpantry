@@ -1,0 +1,40 @@
+architectures:
+  FlashLite-Luna:
+    branch: integration/provider-decoupling
+    worktree: .
+    base_url: http://127.0.0.1:8141
+    profile: Backend/ai/providers/mixed/profiles/flash-lite-luna.yaml
+  Sonnet-Luna:
+    branch: integration/provider-decoupling
+    worktree: .
+    base_url: http://127.0.0.1:8142
+    profile: Backend/ai/providers/mixed/profiles/sonnet-luna.yaml
+  GPT54Mini-GeminiDecision:
+    branch: integration/provider-decoupling
+    worktree: .
+    base_url: http://127.0.0.1:8143
+    profile: Backend/ai/providers/mixed/profiles/gpt54-mini-gemini-decision.yaml
+  FlashLite-Sonnet:
+    branch: integration/provider-decoupling
+    worktree: .
+    base_url: http://127.0.0.1:8144
+    profile: Backend/ai/providers/mixed/profiles/flash-lite-sonnet.yaml
+  Sonnet-GeminiDecision:
+    branch: integration/provider-decoupling
+    worktree: .
+    base_url: http://127.0.0.1:8145
+    profile: Backend/ai/providers/mixed/profiles/sonnet-gemini-decision.yaml
+  GPT54Mini-Sonnet:
+    branch: integration/provider-decoupling
+    worktree: .
+    base_url: http://127.0.0.1:8146
+    profile: Backend/ai/providers/mixed/profiles/gpt54-mini-sonnet.yaml
+dataset: ../benchmarking/datasets/local/smart-pantry-tickets-espana/manifest.json
+database: storage/mixed-56/benchmark-mixed.sqlite3
+pricing: prices.yaml
+timeout_seconds: 70
+trace_timeout_seconds: 2
+retries: 0
+retry_backoff_seconds: 1
+concurrency_levels: [1, 5, 10, 25, 50]
+name_similarity: 88

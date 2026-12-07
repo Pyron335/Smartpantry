@@ -84,7 +84,7 @@ Performance separates final results, HTTP attempts, backend spans and provider c
 
 `config.openai.yaml` selects `Llm-One-Call-openai`, `Llm-Two-Calls-openai` and `Llm-Decision-Call-openai` on ports 8121–8123 and writes their results to `storage/benchmark-openai.sqlite3`. Their profile YAML files are in `Backend/ai/providers/openai/profiles/`. Google remains the default when you omit `--config`.
 
-Set `OPENAI_API_KEY` in the service terminal. The `plan` command reads the benchmark configuration and the dataset locally. `serve` starts FastAPI and `run` sends the images for live processing. Normalized token usage is saved. The rate card currently omits OpenAI pricing, so the cost estimate is unavailable for its calls.
+Set `OPENAI_API_KEY` in the service terminal. The `plan` command reads the benchmark configuration and the dataset locally. `serve` starts FastAPI and `run` sends the images for live processing. Normalized token usage is saved. The rate card includes GPT-5.4 mini and the GPT-6 Luna Decisions tariff.
 
 ```powershell
 .\.venv\Scripts\python.exe -m benchmarks --config config.openai.yaml plan --architectures all --limit 1
@@ -113,7 +113,7 @@ Reference the YAML from an architecture entry's `profile` in your benchmark conf
 .\.venv\Scripts\python.exe -m benchmarks --config config.anthropic.yaml plan --architectures all --limit 1
 ```
 
-Claude profiles use each model's default effort. The adapter sends the original image bytes and enforces Claude's 10 MB limit on the base64-encoded image, equivalent to 7,500,000 raw bytes. The benchmark records usage by call. Claude pricing is unconfigured in the rate card. [Messages API](https://platform.claude.com/docs/en/api/messages/create) · [Claude structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs) · [Image limits](https://platform.claude.com/docs/en/build-with-claude/vision)
+Claude profiles use each model's default effort. The adapter sends the original image bytes and enforces Claude's 10 MB limit on the base64-encoded image, equivalent to 7,500,000 raw bytes. The benchmark records usage by call. The rate card includes Claude Sonnet 5.5 and short-context Claude Haiku 5.5. [Messages API](https://platform.claude.com/docs/en/api/messages/create) · [Claude structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs) · [Image limits](https://platform.claude.com/docs/en/build-with-claude/vision)
 
 ## Interpret results
 
@@ -129,6 +129,18 @@ Claude profiles use each model's default effort. The adapter sends the original 
 ```
 
 Unit tests exercise scoring, prices, matching and split rules. The integration test launches three real FastAPI services on loopback with isolated databases, substitutes a mock only at the Google HTTP transport, interrupts and resumes a sequential run, exercises a load run, and checks the Streamlit dashboard from the SQLite output. It does not use a Google credential, the real ticket directory, or the live results database.
+
+## Six mixed-provider profiles on the 56 historical images
+
+The six profiles in config.mixed.yaml use the original 56-image manifest from the benchmarking worktree. The classifier binding determines the strategy. GPT-6 Luna and Gemini Decision use closed choice, and Claude Sonnet uses structured classification. Start the managed services on ports 8141–8146 with the hidden API key prompt.
+
+    python -m benchmarks --config config.mixed.yaml serve --prompt-api-keys
+
+From another terminal, run one latency repetition per ticket. The new SQLite is stored in storage/mixed-56 and opens independently in the dashboard. Use the same verified ground truth snapshot from the historical replay with the offline evaluator to attach quality scores.
+
+    python -m benchmarks --config config.mixed.yaml run --split test --mode latency --repetitions 1 --seed 42 --retries 0
+
+The rate card stores standard USD estimates and sources for the OpenAI and Claude rates. Cached reads and writes have their own prices. OpenAI and Claude reasoning tokens are already part of their output token counts. GPT-6 Luna output tokens are free on Decisions. A call stays unpriced if the observed counters do not cover the required billing components or the configured context tier. Historical estimates remain as recorded.
 
 ## Independent offline reevaluation
 

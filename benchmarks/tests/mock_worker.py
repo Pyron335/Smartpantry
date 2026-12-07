@@ -97,6 +97,7 @@ def anthropic_provider(request):
         "model": payload["model"], "stop_reason": "end_turn",
         "content": [{"type": "thinking", "thinking": ""}, {"type": "text", "text": json.dumps(output)}],
         "usage": {"input_tokens": 500, "cache_read_input_tokens": 80, "cache_creation_input_tokens": 20,
+                  "cache_creation": {"ephemeral_5m_input_tokens": 20, "ephemeral_1h_input_tokens": 0},
                   "output_tokens": 40, "output_tokens_details": {"thinking_tokens": 5}},
     })
 

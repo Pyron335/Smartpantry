@@ -11,7 +11,8 @@ from dashboard.stats import STAGES, cost_components, economic_efficiency, group_
 from dashboard.visual import FORMATS, STAGE_COLORS, table
 
 TOKEN_LABELS = dict(input_tokens="Entrada", output_tokens="Salida", reasoning_tokens="Razonamiento", cached_tokens="Caché")
-COMPONENTS = {"Entrada": "#3B82F6", "Salida": "#14B8A6", "Razonamiento": "#8B5CF6", "Caché": "#D97706"}
+COMPONENTS = {"Entrada": "#3B82F6", "Salida": "#14B8A6", "Razonamiento": "#8B5CF6",
+              "Caché": "#D97706", "Escritura de caché": "#B45309"}
 
 
 def call_totals(rows):

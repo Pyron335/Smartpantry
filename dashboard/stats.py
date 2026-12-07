@@ -6,11 +6,11 @@ from random import Random
 from statistics import median
 
 from benchmarks.analytics import distribution, milliseconds, throughput
-from benchmarks.cost import MILLION, rate_for
+from benchmarks.cost import TOKENS as USAGE_KEYS, cost_breakdown
 from benchmarks.contracts import Pricing, digest
 from benchmarks.evaluator import classification_summary, ratio
 
-from dashboard.data import UNKNOWN
+from dashboard.data import UNKNOWN, decode
 
 EXTRACTION_FIELDS = ("name", "quantity", "weight_kg", "unit_price", "line_total", "measure")
 CLASS_FIELDS = ("category", "subcategory")
@@ -354,20 +354,14 @@ def cost_components(call, rate_card):
     """Reconstruct the ledger components only when the original pricing and usage reconcile."""
     if rate_card is None or call["usd"] is None:
         return None
-    rate = rate_for(rate_card, call["model"], call["provider"])
-    if rate is None:
+    usage = decode(call.get("usage_json")) or {
+        USAGE_KEYS["input"]: call["input_tokens"], USAGE_KEYS["output"]: call["output_tokens"],
+        USAGE_KEYS["cached_input"]: call["cached_tokens"], USAGE_KEYS["reasoning"]: call["reasoning_tokens"],
+    }
+    costs = cost_breakdown(call["model"], usage, rate_card, call["provider"], endpoint=call["endpoint"])
+    if costs is None or abs(float(sum(costs.values())) - call["usd"]) >= 1e-10:
         return None
-    cached = call["cached_tokens"] if rate.cached_input is not None else 0
-    input_count = call["input_tokens"]
-    output_count = call["output_tokens"]
-    reasoning_count = call["reasoning_tokens"]
-    if (input_count is None or cached is None or not 0 <= cached <= input_count
-            or (rate.output and output_count is None) or (rate.reasoning and reasoning_count is None)):
-        return None
-    components = {"Entrada": (input_count - cached) * rate.input, "Caché": cached * (rate.cached_input or 0),
-                  "Salida": (output_count or 0) * rate.output, "Razonamiento": (reasoning_count or 0) * rate.reasoning}
-    amounts = {key: float(value / MILLION) for key, value in components.items()}
-    return amounts if abs(sum(amounts.values()) - call["usd"]) < 1e-10 else None
+    return {key: float(value) for key, value in costs.items()}
 
 
 def price_card(plan):

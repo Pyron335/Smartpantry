@@ -194,6 +194,12 @@ class Rate(BaseModel):
     reasoning: Nonnegative
     planning_input_tokens: int = Field(ge=0)
     planning_output_and_reasoning_tokens: int = Field(ge=0)
+    endpoint: str | None = None
+    input_limit: int | None = Field(default=None, gt=0)
+    cache_write: Nonnegative | None = None
+    cache_write_extended: Nonnegative | None = None
+    reasoning_in_output: bool = False
+    source: HttpUrl | None = None
 
 
 class Pricing(BaseModel):

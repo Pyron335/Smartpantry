@@ -149,7 +149,7 @@ class Store:
                     correlation, i, info["stage"], info["model"], info.get("reported_model"), info["endpoint"],
                     span["duration_ns"], info.get("status"), info.get("retries"), info.get("error"),
                     info.get("prompt_sha256"), info.get("input_kind"), *[usage.get(key) for key in TOKENS.values()],
-                    calculate(info["model"], usage, pricing, info.get("provider")),
+                    calculate(info["model"], usage, pricing, info.get("provider"), endpoint=info["endpoint"]),
                 ))
 
     def progress(self, experiment: str) -> dict:
@@ -185,7 +185,8 @@ class Store:
     def provider_calls(self, experiment: str) -> list[dict]:
         """Fetch provider observations across all HTTP attempts."""
         return self.rows("""
-            SELECT p.*, a.run_id, v.architecture, COALESCE(json_extract(s.attributes_json,'$.provider'),'google') AS provider
+            SELECT p.*, a.run_id, v.architecture, COALESCE(json_extract(s.attributes_json,'$.provider'),'google') AS provider,
+                   json_extract(s.attributes_json,'$.usage') AS usage_json
             FROM provider_calls p JOIN attempts a ON a.id=p.attempt
             JOIN runs r ON r.id=a.run_id JOIN versions v ON v.id=r.version_id
             LEFT JOIN spans s ON s.attempt=p.attempt AND s.position=p.position

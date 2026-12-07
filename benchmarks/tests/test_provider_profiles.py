@@ -7,7 +7,7 @@ import pytest
 from Backend.ai_settings import AIProfile
 from benchmarks.adapters import validate_provider_trace
 from benchmarks.contracts import Architecture, Config
-from benchmarks.cost import calculate, estimate
+from benchmarks.cost import calculate, cost_breakdown, estimate
 from benchmarks.runner import pricing_at
 from benchmarks import services
 
@@ -82,3 +82,36 @@ def test_prompt_requires_a_terminal_that_can_hide_input(monkeypatch):
     monkeypatch.setattr(services.sys.stdin, "isatty", lambda: False)
     with pytest.raises(ValueError, match="OPENAI_API_KEY requiere una terminal interactiva"):
         services.prompt_for_api_keys({"OPENAI_API_KEY"}, {})
+
+
+def test_mixed_pricing_counts_reasoning_once_and_uses_decisions_tariff():
+    pricing = pricing_at(Path(__file__).resolve().parents[2] / "prices.yaml")
+    usage = {"total_input_tokens": 1000, "total_cached_tokens": 100, "total_output_tokens": 300,
+             "total_thought_tokens": 100, "cache_write_tokens": 0}
+    model = "gpt-5.4-mini-2026-03-17"
+    assert calculate(model, usage, pricing, "openai", endpoint="responses") == pytest.approx(.0020325)
+    breakdown = cost_breakdown(model, usage, pricing, "openai", endpoint="responses")
+    assert float(breakdown["Razonamiento"]) == pytest.approx(.00045)
+
+    luna = usage | {"cache_write_tokens": 50}
+    assert calculate("gpt-6-luna", luna, pricing, "openai", endpoint="decisions") == pytest.approx(.00009225)
+    assert calculate("gpt-6-luna", luna, pricing, "openai", endpoint="responses") is None
+    assert calculate("gpt-6-luna", luna | {"total_input_tokens": 272001}, pricing, "openai", endpoint="decisions") is None
+
+    sonnet = usage | {"cache_write_tokens": 100, "cache_write_extended_tokens": 50}
+    assert calculate("claude-sonnet-5-5", sonnet, pricing, "anthropic", endpoint="messages") == pytest.approx(.004935)
+    sonnet.pop("cache_write_extended_tokens")
+    assert calculate("claude-sonnet-5-5", sonnet, pricing, "anthropic", endpoint="messages") is None
+
+
+def test_six_mixed_profiles_choose_the_classifier_strategy():
+    cfg = Config.load(Path(__file__).resolve().parents[2] / "config.mixed.yaml")
+    assert len(cfg.architectures) == 6
+    models = [(spec.profile.image.model, spec.profile.classification.model) for spec in cfg.architectures.values()]
+    assert len(set(models)) == 6
+    for spec in cfg.architectures.values():
+        profile = spec.profile
+        assert profile.image.provider != profile.classification.provider
+        expected = "split_structured" if profile.classification.provider == "anthropic" else "split_choice"
+        assert profile.strategy == expected
+        assert sum(spec.call_budget().values()) == 2
