@@ -60,6 +60,7 @@ def record_usage(call: dict | None, envelope: dict) -> None:
     usage = envelope.get("usage")
     if not isinstance(usage, dict):
         return
+    cache_creation = usage.get("cache_creation")
     fields = {
         "uncached_input_tokens": usage.get("input_tokens"),
         "total_cached_tokens": usage.get("cache_read_input_tokens"),
@@ -69,7 +70,6 @@ def record_usage(call: dict | None, envelope: dict) -> None:
         "total_output_tokens": usage.get("output_tokens"),
     }
     details = usage.get("output_tokens_details")
-    cache_creation = usage.get("cache_creation")
     if isinstance(details, dict):
         fields["total_thought_tokens"] = details.get("thinking_tokens")
     tokens = {name: count for name, count in fields.items() if type(count) is int and count >= 0}
